@@ -1,6 +1,6 @@
-# app_sm.c is pure C (host-tested); app.c is the IDF glue.
-idf_component_register(SRCS "app_sm.c" "app.c" "app_media.c"
+# app_sm.c is pure C (host-tested); App.cpp / AppMedia.cpp are the class App (dispatcher, state machine glue, media).
+idf_component_register(SRCS "app_sm.c" "App.cpp" "AppMedia.cpp"
                        INCLUDE_DIRS "include"
-                       REQUIRES motion audio display camera imu zlink
-                       PRIV_REQUIRES board storage net esp_timer zang_common)
+                       REQUIRES board motion audio display camera imu storage net link_server zlink esp_timer freertos zang_common
+                       PRIV_REQUIRES robot_def)
 include(${CMAKE_CURRENT_LIST_DIR}/../zang_common/zang_warnings.cmake)

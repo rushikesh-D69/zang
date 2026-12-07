@@ -17,4 +17,25 @@ menu "Zang camera (DVP)"
         default 60
         help
             The sensor compresses to JPEG itself (OV2640). CMD CAMERA_STREAM can change the quality per stream.
+    config ZANG_CAMERA_YUV_MODE
+        bool "Capture YUV422 and compress with the hardware JPEG encoder (instead of the sensor's JPEG)"
+        depends on ZANG_CAMERA_ENABLE
+        default n
+        help
+            The OV2640 sends YUV422 (UYVY) and the P4 JPEG codec encodes it. Needs CONFIG_CAMERA_OV2640_DVP_YUV422_*
+            (320x240 25 fps, 640x480 6 fps) in sdkconfig. Falls back to the sensor JPEG if the encoder cannot be
+            created. UNVERIFIED on hardware (compiled only).
+    config ZANG_CAMERA_H264
+        bool "H.264 video over the C2 link (STUB: not implemented)"
+        depends on ZANG_CAMERA_YUV_MODE
+        default n
+        help
+            TODO: encode the YUV frames with the P4 hardware H.264 encoder (espressif/esp_h264) for about a third of
+            the JPEG bandwidth at QVGA. Needs YUV420 input (PPA SRM can convert the sensor's YUV422), a new ZLink
+            CAMERA_FRAME format and a decoder on the host. The component is in the dependency list and builds; no
+            encoder code exists yet, so enabling this only prints a warning at boot.
+    config ZANG_CAMERA_YUV_PIXEL_REVERSE
+        bool "Hardware JPEG encoder: reverse the input pixel order (UYVY vs YUYV)"
+        depends on ZANG_CAMERA_YUV_MODE
+        default n
 endmenu

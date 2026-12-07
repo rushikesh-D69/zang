@@ -1,0 +1,48 @@
+menu "Ayush display (GC9A01 240x240)"
+    config AYUSH_LCD_MOSI
+        int "LCD MOSI (SDA) GPIO"
+        default 19
+    config AYUSH_LCD_SCLK
+        int "LCD SCLK GPIO"
+        default 20
+    config AYUSH_LCD_CS
+        int "LCD CS GPIO"
+        default 21
+    config AYUSH_LCD_DC
+        int "LCD DC GPIO"
+        default 22
+    config AYUSH_LCD_RST
+        int "LCD RST GPIO (-1 = none, software reset)"
+        default -1
+    config AYUSH_LCD_BL
+        int "LCD backlight GPIO"
+        default 23
+    config AYUSH_LCD_BL_ACTIVE_HIGH
+        bool "Backlight is active high (the Quad front board drives a P-MOSFET: active low)"
+        default n
+    config AYUSH_LCD_BRIGHTNESS
+        int "Backlight (%)"
+        range 0 100
+        default 100
+    config AYUSH_LCD_PCLK_MHZ
+        int "SPI clock (MHz)"
+        default 40
+    choice AYUSH_LCD_ROTATION
+        prompt "Picture rotation"
+        default AYUSH_LCD_ROT_90
+        config AYUSH_LCD_ROT_0
+            bool "0"
+        config AYUSH_LCD_ROT_90
+            bool "90"
+        config AYUSH_LCD_ROT_180
+            bool "180"
+        config AYUSH_LCD_ROT_270
+            bool "270"
+    endchoice
+    config AYUSH_LCD_MIRROR_H
+        bool "Mirror left-right"
+        default y
+    config AYUSH_GIF_MAX_KB
+        int "Largest GIF file loaded into PSRAM (kB)"
+        default 4096
+endmenu

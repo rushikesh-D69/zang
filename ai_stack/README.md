@@ -43,6 +43,33 @@ algorithm. It exists three times: `face/render.py` (reference), `studio/web/face
 held over each gesture (from the planner's placed gestures plus every script tag), and touching spans hand over
 directly. The track plays on the motion clock (ZLink FACE_TRACK); the robot animates the talking mouth and blinks.
 
+## Demo build (`config/demo.json`, studio **Demo** tab)
+
+For shows: only the **torso and pelvis** move (torso yaw, pelvis sway, pelvis bob), the chest TFT is a **window into a
+mech cockpit**: the audience sees the pilot inside, facing them, moving with the robot (12 styles: 5 sci-fi cockpit looks, realistic, anime, comic, 8-bit, pencil sketch, portrait, clay toon; no overlays, the human is the subject), and the robot speaks short **voice lines** (Piper, with a
+cockpit-radio effect for the pilot and a mech-AI effect for the AI). Firmware: `cd ../firmware && make demo`.
+
+```
+make demo-voices      # render the 12 lines -> out/sdcard/zang/demo/ (copy out/sdcard/ to the SD card root)
+make demo-up          # studio + an emulator that behaves like the demo firmware -> http://localhost:8790/#tab=demo
+python -m zang_ai.link.emulator --pty --demo   # the same emulator behind a pseudo-serial port: connect the studio to the printed serial:/dev/pts/N
+make demo-goldens     # after editing config/demo.json: firmware tables + engine goldens
+```
+
+- `config/demo.json` is the contract: channels and limits, joint mapping, the pelvis-bob table (from `IK/` leg IK, kept
+  current by `tools/demo_bob_table.py`), 8 routines (keys + oscillators + voice cues), 12 lines, 12 styles.
+- `zang_ai/demo.py` is the engine. It mirrors the firmware's `demo_engine.c` line for line, and the goldens check it.
+  The studio previews a routine through it (safety stage + physics twin, cues mixed into one audio track). The emulator
+  (`--demo`) plays it on DEMO messages.
+- `studio/web/cockpit.js` mirrors the firmware's `cockpit.c` pixel for pixel (checked against the C renders).
+  `/web/cockpit_gallery.html` shows every style animated.
+- Demo tab: connect to the robot over **USB** (pick its port, e.g. `/dev/ttyACM0`, press *USB connect*; no Wi-Fi needed) or over Wi-Fi (the robot opens `ZANG-DEMO`, password `zangdemo`, at 192.168.4.1). Pick a style
+  (sent to the robot, kept in NVS). Click a routine: it previews on the twin and runs on the robot. Then use
+  amplitude, voice on/off, ease home and E-STOP. Each line can be played locally or spoken on the robot.
+- `tests/test_demo.py`: every routine stays in its limits, moves only torso and pelvis joints, keeps ≥ 8 mm static
+  balance margin, passes the physics twin, and ends home. It also checks that voice cues never overlap and that the
+  emulator protocol round-trips.
+
 ## Sim-to-real
 
 `docs/SIM2REAL.md` audits every link from CAD to servo and gives the bring-up order. The tools are `make servo-id`

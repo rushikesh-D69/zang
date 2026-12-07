@@ -3,8 +3,8 @@
 
 #include <stdint.h>
 
-#define FACES_SOURCE_SHA256 "4c41480fd5325e68d72eb68a648a464f21ef831e5e1fb7caa8e3e48708c6114f"
-#define FACE_N_PARAMS 23
+#define FACES_SOURCE_SHA256 "56a371e474af9a16d91f6af9875e60fd3e0929cc46c05ae039c905933c1eb139"
+#define FACE_N_PARAMS 37
 #define FACE_N_EMOTIONS 21
 #define FACE_PANEL_W 240
 #define FACE_PANEL_H 240
@@ -37,6 +37,20 @@ typedef enum {
     FP_SYMBOL = 20,
     FP_HUE = 21,
     FP_SAT = 22,
+    FP_IRIS = 23,
+    FP_PUPIL = 24,
+    FP_GLINT = 25,
+    FP_LASH = 26,
+    FP_LINE_W = 27,
+    FP_RING_MODE = 28,
+    FP_RING_LEVEL = 29,
+    FP_RING_PHASE = 30,
+    FP_STATUS = 31,
+    FP_BATTERY = 32,
+    FP_WIFI = 33,
+    FP_SCREEN = 34,
+    FP_PROGRESS = 35,
+    FP_CLOCK_MIN = 36,
 } face_param_id_t;
 
 typedef enum {

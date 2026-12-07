@@ -3,7 +3,8 @@
 // safety stage and the physics twin used. The chest TFT shows the same canvas as the Display tab (face.js renderer).
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
-import { FaceAnimator, FaceLib, renderFace, trackParams } from "./face.js";
+import { FaceAnimator, FaceLib, gazeAt, renderFace, trackParams } from "./face.js";
+import { Cockpit, channelsFromQ, F_ESTOP, F_LINK, F_PLAYING, F_TORQUE } from "./cockpit.js";
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -132,6 +133,14 @@ function initViewer(model, gpu = "") {
     controls.update();
   };
   V.view(new URLSearchParams(location.hash.slice(1)).get("view") || "iso");
+  // demo / inspection hook: #cam=x,y,z,tx,ty,tz (camera position and look-at target, metres)
+  const camHook = new URLSearchParams(location.hash.slice(1)).get("cam");
+  if (camHook) {
+    const c = camHook.split(",").map(Number);
+    camera.position.set(c[0], c[1], c[2]);
+    controls.target.set(c[3] ?? 0, c[4] ?? 0, c[5] ?? 0.2);
+    controls.update();
+  }
 
   const resize = () => {
     const w = el.clientWidth, h = el.clientHeight;
@@ -188,9 +197,79 @@ function setBodies(frame) {
   }
 }
 
+// ================================================================ speech envelope (real audio -> ring level + mouth)
+// WebAudio AnalyserNode on the <audio> element. The AudioContext is only created inside a user gesture (browsers keep it
+// suspended otherwise, and routing an element through a suspended context would mute it); until then, and whenever the
+// context is not running, read() returns null and the caller falls back to the word-based mouth.
+const Env = {
+  ctx: null, nodes: new WeakMap(), buf: null,
+  ensure() {
+    try {
+      this.ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+      if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+    } catch { this.ctx = null; }
+  },
+  attach(el) {
+    if (!el || !this.ctx || this.ctx.state !== "running" || this.nodes.has(el)) return;
+    try {
+      const src = this.ctx.createMediaElementSource(el), an = this.ctx.createAnalyser();
+      an.fftSize = 1024; an.smoothingTimeConstant = 0;
+      src.connect(an); an.connect(this.ctx.destination);
+      this.nodes.set(el, { an, lvl: 0, peak: 0.04, t: 0 });
+      this.buf ??= new Float32Array(an.fftSize);
+    } catch { /* element already routed or no WebAudio: fall back */ }
+  },
+  // -> envelope 0..1 (RMS, normalised by a slowly decaying peak, attack fast / release slower), or null when unavailable
+  read(el, now) {
+    const n = el && this.nodes.get(el);
+    if (!n || !this.ctx || this.ctx.state !== "running") return null;
+    n.an.getFloatTimeDomainData(this.buf);
+    let e = 0;
+    for (let i = 0; i < this.buf.length; i++) e += this.buf[i] * this.buf[i];
+    const rms = Math.sqrt(e / this.buf.length), dt = n.t ? Math.min((now - n.t) / 1000, 0.5) : 0.04;
+    n.t = now;
+    n.peak = Math.max(rms, n.peak * Math.exp(-dt / 6), 0.04);
+    const raw = rms < 0.005 ? 0 : Math.pow(Math.min(rms / n.peak, 1), 0.7);
+    n.lvl += (raw - n.lvl) * (raw > n.lvl ? 0.75 : 0.35);
+    return n.lvl;
+  },
+};
+for (const ev of ["pointerdown", "keydown"]) addEventListener(ev, () => Env.ensure(), { capture: true, passive: true });
+const audioPlaying = (el) => !!el && !el.paused && !el.ended;
+
+// ================================================================ camera placeholder
+// The robot shows its OV camera on its own display; the dashboard never receives the stream. Wherever the twin's chest screen is in
+// camera mode it shows this "CAM" screen instead.
+function drawCamScreen(ctx, size, now) {
+  ctx.save();
+  ctx.scale(size / 240, size / 240);
+  ctx.fillStyle = "#05080c"; ctx.fillRect(0, 0, 240, 240);
+  ctx.lineWidth = 2;
+  [108, 88, 68].forEach((r, i) => { ctx.strokeStyle = ["#12283a", "#1a3a52", "#235072"][i]; ctx.beginPath(); ctx.arc(120, 120, r, 0, 7); ctx.stroke(); });
+  ctx.fillStyle = "#0a1824"; ctx.beginPath(); ctx.arc(120, 120, 58, 0, 7); ctx.fill();
+  ctx.fillStyle = "#5ad8ff"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "700 58px ui-monospace, monospace"; ctx.fillText("CAM", 120, 118);
+  ctx.fillStyle = "#6f93ad"; ctx.font = "600 12px ui-monospace, monospace"; ctx.fillText("OV CAMERA ON THE CHEST DISPLAY", 120, 168);
+  if (Math.floor(now / 600) % 2) { ctx.fillStyle = "#ff4a3d"; ctx.beginPath(); ctx.arc(120, 46, 5, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+
 // ================================================================ chest TFT (shared by the Display tab and the twin)
 const TFT = {
   lib: null, anim: null, mode: 0, source: "manual", image: null, text: null, camImg: new Image(), last: 0, lastKey: "",
+  voice: null, voiceUntil: 0, fakeSpeak: false,     // system-event voice <audio>; stand-in speech when there is no audio
+  // Speech level for this frame: the real envelope while audio plays; a word-based stand-in when there is none.
+  speech(now) {
+    const stand = () => ({ level: (0.15 + 0.5 * Math.abs(Math.sin(now / 90))) / 0.9 });
+    if (audioPlaying(this.voice)) { const l = Env.read(this.voice, now); return { level: l ?? stand().level }; }
+    if (now < this.voiceUntil) return stand();
+    if (this.fakeSpeak) return { level: 0.35 + 0.5 * Math.abs(Math.sin(now / 130)) * (0.6 + 0.4 * Math.sin(now / 410)) };
+    if (this.source === "track" && P.playing && P.res) {
+      if (audioPlaying(P.audio)) { const l = Env.read(P.audio, now); return { level: l ?? stand().level }; }
+      if (!P.audio && currentWord()) return stand();       // no audio file: the word timing drives the mouth
+    }
+    return null;
+  },
   small: Object.assign(document.createElement("canvas"), { width: 96, height: 96 }),  // texture for the 3D chest screen
   init(faces) {
     this.lib = new FaceLib(faces);
@@ -205,13 +284,10 @@ const TFT = {
     if (!this.anim || now - this.last < (big ? 40 : 55)) return false;
     this.last = now;
     const c = this.ctx, sc = this.small.getContext("2d");
+    if (this.mode === 5 && DEMO.ck) return DEMO.draw(now, sc);   // demo build: cockpit scene
     const toSmall = () => { sc.drawImage($("#tft"), 0, 0, 96, 96); return true; };
     if (this.mode === 1 && this.image) { c.drawImage(this.image, 0, 0, 240, 240); return toSmall(); }
-    if (this.mode === 3 && this.camImg.complete && this.camImg.naturalWidth) {
-      const im = this.camImg, k = Math.max(240 / im.naturalWidth, 240 / im.naturalHeight);
-      c.drawImage(im, (240 - im.naturalWidth * k) / 2, (240 - im.naturalHeight * k) / 2, im.naturalWidth * k, im.naturalHeight * k);
-      return toSmall();
-    }
+    if (this.mode === 3) { drawCamScreen(c, 240, now); return toSmall(); }   // camera mode: "CAM" only, no stream here
     if (this.mode === 2 && this.text) {
       c.fillStyle = this.text.bg; c.fillRect(0, 0, 240, 240);
       c.fillStyle = this.text.fg; c.textAlign = "center"; c.textBaseline = "middle";
@@ -222,14 +298,15 @@ const TFT = {
     }
     // face: the composed face track while a motion is loaded, else the Display tab's manual face
     let f;
+    const speech = this.speech(now);
     if (this.source === "track" && P.res?.face?.length) {
-      f = { p: trackParams(this.lib, P.res.face, P.t), blink: 1 };
-      f.blink = this.anim.frame(now).blink;   // keep idle blink from the animator
-      if (P.playing && currentWord()) f.p.mouth_open = Math.max(f.p.mouth_open, 0.15 + 0.5 * Math.abs(Math.sin(now / 90)));
+      const g = P.res.gaze?.length ? gazeAt(P.res.gaze, P.t) : null;   // gaze track: interpolated, blinks on the blink keys
+      f = this.anim.frame(now, { p: trackParams(this.lib, P.res.face, P.t), gaze: g && [g.x, g.y], blink: g?.blink, speech });
     } else {
-      f = this.anim.frame(now);
+      f = this.anim.frame(now, { speech });
     }
-    const key = (big ? "B" : "S") + f.blink.toFixed(2) + JSON.stringify(f.p, (k, v) => (typeof v === "number" ? Math.round(v * 20) / 20 : v));
+    const key = (big ? "B" : "S") + f.blink.toFixed(2) + JSON.stringify(f.p, (k, v) => (typeof v !== "number" ? v
+      : FINE.has(k) ? Math.round(v * 100) / 100 : Math.round(v * 20) / 20));
     if (key === this.lastKey) return false;   // identical to what is already on screen
     this.lastKey = key;
     if (big) { renderFace(c, f.p, 240, f.blink); return toSmall(); }
@@ -238,7 +315,9 @@ const TFT = {
   },
 };
 
+const FINE = new Set(["ring_phase", "ring_level", "progress", "mouth_open", "gaze_x", "gaze_y", "battery"]);   // finer redraw key
 const D = { emotion: "neutral" };
+window.__tft = TFT; window.__env = Env;   // inspection hooks (tools / DevTools)
 function initDisplay(faces) {
   TFT.init(faces);
   const lib = TFT.lib;
@@ -261,6 +340,7 @@ function initDisplay(faces) {
     D.emotion = b.dataset.emo;
     $$("#emotions button").forEach((x) => x.classList.toggle("on", x === b));
     TFT.anim.override = {};
+    leaveScreen();
     applyFace();
   };
   for (const id of ["f-int", "f-blend", "f-gx", "f-gy"]) $(`#${id}`).addEventListener("input", (e) => { e.target.nextElementSibling.value = e.target.value; });
@@ -317,6 +397,7 @@ function initDisplay(faces) {
   // brightness
   $("#bright").addEventListener("input", (e) => (e.target.nextElementSibling.value = e.target.value));
   $("#bright").addEventListener("change", (e) => api("/api/display/brightness", { percent: +e.target.value }).catch(() => {}));
+  return initDisplayExtras(faces);
 }
 function syncParamSliders() {
   if (!TFT.lib) return;
@@ -331,8 +412,163 @@ function setMode(mode, send) {
 }
 function sentNote(r) { $("#dsent").textContent = r && r.sent ? "Sent to the robot ✓ (and shown on the twin)" : "Preview only: connect a robot (Device) to send."; }
 
+// ---- indicators, status icons, screens and system events (Display tab). All of it is plain face parameters (ring_*, status,
+// battery, wifi, screen, progress, clock_min), so the TFT canvas, the twin's chest screen and FACE_PARAMS to the robot agree.
+const SCREEN_NAMES = ["face", "boot", "setup", "connecting", "paired", "low_battery", "charging", "error", "clock", "shutdown"];
+const SCREEN_SHORT = ["face", "boot", "setup", "wifi", "paired", "low", "charge", "error", "clock", "off"];
+const SYS = { cfg: null, voice: "en", token: 0, audio: null, running: null };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const hhmm = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+let sendTimer = null, sendPending = {};
+function sendParams(obj) {   // FACE_PARAMS to the robot, debounced (no robot: preview only)
+  Object.assign(sendPending, obj);
+  clearTimeout(sendTimer);
+  sendTimer = setTimeout(() => { const p = sendPending; sendPending = {}; api("/api/display/params", { params: p, blend_ms: 60 }).then(sentNote).catch(() => {}); }, 60);
+}
+function syncIndicators(from) {   // exclusive: one ring at a time (speaking > thinking > listening)
+  const ids = { listen: "#ind-listen", think: "#ind-think", speak: "#ind-speak" };
+  if (from && $(ids[from]).checked) for (const k in ids) if (k !== from) $(ids[k]).checked = false;
+  const mode = $("#ind-speak").checked ? 3 : $("#ind-think").checked ? 2 : $("#ind-listen").checked ? 1 : 0, level = +$("#ind-level").value;
+  TFT.anim.ring = { mode: mode === 3 ? 0 : mode, level };   // speaking comes from the speech level (stand-in below)
+  TFT.fakeSpeak = mode === 3;
+  TFT.mode = 0; setMode(0, false);
+  if (from) sendParams({ ring_mode: mode, ring_level: level });
+}
+function syncStatus(send) {
+  const on = $("#st-on").checked, batt = +$("#st-batt").value, wifi = +$("#st-wifi").value;
+  TFT.anim.icons = { on, battery: batt / 100, wifi };
+  $("#st-batt").nextElementSibling.value = batt + "%"; $("#st-wifi").nextElementSibling.value = wifi;
+  if (send) sendParams({ status: on ? 1 : 0, battery: batt / 100, wifi });
+}
+function markScreen(id) { $$("#screens button").forEach((b) => b.classList.toggle("on", +b.dataset.scr === id)); }
+function showScreen(id, progress = null) {   // id 0 = the face
+  const sc = TFT.anim.screen;
+  sc.id = id; sc.clock_min = +$("#scr-clock").value;
+  if (progress != null) { sc.progress = progress; $("#scr-prog").value = progress; $("#scr-prog").nextElementSibling.value = progress.toFixed(2); }
+  else sc.progress = +$("#scr-prog").value;
+  TFT.mode = 0; setMode(0, false); markScreen(id);
+}
+function cancelSys() {
+  SYS.token++;
+  if (SYS.audio) { SYS.audio.pause(); SYS.audio = null; }
+  TFT.voice = null; TFT.voiceUntil = 0; SYS.running = null;
+  $$(".sysrow.on").forEach((r) => r.classList.remove("on"));
+  $("#sys-boot")?.classList.remove("on"); if ($("#sys-boot")) $("#sys-boot").textContent = "Boot sequence";
+}
+function leaveScreen() {   // an emotion was chosen: stop any system event / screen, back to the face
+  const was = TFT.anim.screen.id;
+  cancelSys();
+  if (was) { TFT.anim.screen.id = 0; markScreen(0); sendParams({ screen: 0 }); }
+}
+function previewFace(emotion) {   // local only: the robot runs its own then_face after a system event
+  TFT.anim.screen.id = 0; markScreen(0);
+  D.emotion = emotion; TFT.source = "manual"; TFT.mode = 0; setMode(0, false);
+  $$("#emotions button").forEach((x) => x.classList.toggle("on", x.dataset.emo === emotion));
+  TFT.anim.override = {}; TFT.anim.set(emotion, 1, 250);
+}
+const sayText = (e) => SYS.cfg.generated?.voices?.[SYS.voice]?.[e.name]?.text ?? e.say?.[SYS.voice] ?? e.say?.[SYS.voice.split("_")[0]] ?? "";
+function renderSysRows() {
+  const gen = SYS.cfg.generated?.voices?.[SYS.voice] || {};
+  $("#sysevents").innerHTML = SYS.cfg.events.map((e) => `<div class="sysrow" data-ev="${esc(e.name)}"><button title="Play ${esc(e.name)}">▶</button>` +
+    `<b>${esc(e.name)}<i>${esc(e.screen)}${e.then_face ? " → " + esc(e.then_face) : ""}</i></b>` +
+    `<span>${esc(sayText(e))}${gen[e.name] ? ` · ${gen[e.name].seconds.toFixed(1)} s` : ""}</span></div>`).join("");
+}
+// One system event on the TFT: screen, voice, then_face. Resolves when it is done (or was cancelled).
+async function runEvent(name, tok) {
+  const ev = SYS.cfg.events.find((e) => e.name === name), id = SCREEN_NAMES.indexOf(ev.screen);
+  const info = SYS.cfg.generated?.voices?.[SYS.voice]?.[name], here = $("#sys-here").checked;
+  $$(".sysrow").forEach((r) => r.classList.toggle("on", r.dataset.ev === name));
+  api("/api/display/sysevent", { event: name, silent: here }).then(sentNote).catch(() => {});   // robot: screen + (its own) voice + face
+  let dur = (info?.seconds ?? (sayText(ev) ? 800 + 60 * sayText(ev).length : 0)) * (info ? 1000 : 1);
+  if (here && info) {
+    const a = new Audio(`/api/file?path=out/sdcard/zang/sys/${info.file}`);
+    Env.ensure(); Env.attach(a);
+    SYS.audio = a; TFT.voice = a;
+    a.play().catch(() => { TFT.voice = null; TFT.voiceUntil = performance.now() + dur; });
+  } else if (dur) {
+    TFT.voiceUntil = performance.now() + dur;   // no voice file (or robot speaking): the mouth still moves for the line's length
+  }
+  if (id === 0) previewFace(ev.then_face || "neutral");   // the face itself speaks
+  else showScreen(id, 0);
+  const total = Math.max(dur, ev.hold_ms, id ? 900 : 0), t0 = performance.now();
+  while (tok === SYS.token && performance.now() - t0 < total) {
+    if (id) { const k = (performance.now() - t0) / total; TFT.anim.screen.progress = k; $("#scr-prog").value = k; $("#scr-prog").nextElementSibling.value = k.toFixed(2); }
+    await sleep(40);
+  }
+  if (tok !== SYS.token) return false;
+  if (id) { TFT.anim.screen.progress = 1; }
+  if (SYS.audio) { SYS.audio.pause(); SYS.audio = null; }
+  TFT.voice = null; TFT.voiceUntil = 0;
+  if (id && ev.then_face) previewFace(ev.then_face);   // screen -> face
+  return true;
+}
+async function playEvent(name) {
+  cancelSys();
+  const tok = SYS.token;
+  SYS.running = name;
+  await runEvent(name, tok);
+  if (tok === SYS.token) cancelSys();
+}
+async function playBoot() {
+  if ($("#sys-boot").classList.contains("on")) { cancelSys(); return; }
+  cancelSys();
+  const tok = SYS.token;
+  $("#sys-boot").classList.add("on"); $("#sys-boot").textContent = "■ Stop";
+  for (const name of SYS.cfg.boot_sequence) if (!(await runEvent(name, tok))) return;
+  cancelSys();   // ends on the hello face
+}
+function initDisplayExtras(faces) {
+  const lib = TFT.lib;
+  // indicators
+  for (const [id, key] of [["#ind-listen", "listen"], ["#ind-think", "think"], ["#ind-speak", "speak"]]) $(id).addEventListener("change", () => { leaveSys(); syncIndicators(key); });
+  $("#ind-level").addEventListener("input", (e) => { e.target.nextElementSibling.value = (+e.target.value).toFixed(2); syncIndicators("level"); });
+  // status icons
+  for (const id of ["#st-on", "#st-batt", "#st-wifi"]) $(id).addEventListener("input", () => syncStatus(true));
+  syncStatus(false);
+  // screens (thumbnails drawn by the same renderer)
+  $("#screens").innerHTML = SCREEN_NAMES.map((n, i) => `<button data-scr="${i}" title="${n}"><canvas width="56" height="56"></canvas>${SCREEN_SHORT[i]}</button>`).join("");
+  $$("#screens button").forEach((b) => renderFace(b.querySelector("canvas").getContext("2d"),
+    lib.resolve("neutral", { screen: +b.dataset.scr, progress: 0.65, ring_phase: 0.3, clock_min: 754, battery: 0.5 }), 56));
+  markScreen(0);
+  $("#screens").onclick = (ev) => {
+    const b = ev.target.closest("button[data-scr]");
+    if (!b) return;
+    cancelSys();
+    const id = +b.dataset.scr;
+    showScreen(id);
+    sendParams({ screen: id, progress: +$("#scr-prog").value, clock_min: +$("#scr-clock").value });
+  };
+  $("#scr-prog").addEventListener("input", (e) => {
+    cancelSys(); e.target.nextElementSibling.value = (+e.target.value).toFixed(2);
+    TFT.anim.screen.progress = +e.target.value; sendParams({ progress: +e.target.value });
+  });
+  $("#scr-clock").addEventListener("input", (e) => {
+    e.target.nextElementSibling.value = hhmm(+e.target.value);
+    TFT.anim.screen.clock_min = +e.target.value; sendParams({ clock_min: +e.target.value });
+  });
+  // system events
+  $("#sysevents").onclick = (ev) => {
+    const r = ev.target.closest(".sysrow");
+    if (r && ev.target.closest("button")) playEvent(r.dataset.ev);
+  };
+  $("#sys-boot").onclick = playBoot;
+  $("#sys-voice").onchange = (e) => { SYS.voice = e.target.value; renderSysRows(); };
+  return api("/api/system_events").then((cfg) => {
+    SYS.cfg = cfg;
+    const voices = Object.keys(cfg.generated?.voices || cfg.voices);
+    SYS.voice = voices.includes("en") ? "en" : voices[0];
+    $("#sys-voice").innerHTML = voices.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+    $("#sys-voice").value = SYS.voice;
+    renderSysRows();
+    $("#sys-note").textContent = cfg.generated ? "Voice lines come from out/sdcard/zang/sys (tools/gen_system_voices.py). Connected: the robot runs the event too."
+      : "No voice files yet: run tools/gen_system_voices.py. The screens and faces still preview.";
+  }).catch((e) => reportError("system events", e));
+}
+const leaveSys = () => cancelSys();
+
 // ================================================================ playback
 const P = { res: null, playing: false, t: 0, t0: 0, tStart: 0, audio: null, loop: false, speed: 1 };
+window.__P = P;
 const frameOf = (t) => Math.min(P.res.bodies.length - 1, Math.max(0, Math.round(t * P.res.fps)));
 const currentWord = () => (P.res?.words || []).find((w) => P.t >= w.t0 && P.t <= w.t1 + 0.12);
 
@@ -340,6 +576,7 @@ function load(res) {
   if (P.audio) P.audio.pause();
   P.res = res; P.t = 0; P.playing = false;
   P.audio = res.audio ? new Audio(res.audio) : null;
+  Env.attach(P.audio);
   if (TFT.anim) { TFT.source = "track"; TFT.mode = 0; setMode(0, false); }
   setBodies(res.bodies[0]);
   showReports(res);
@@ -350,7 +587,7 @@ function play() {
   if (!P.res) return;
   if (P.t >= P.res.duration - 0.02) P.t = 0;
   P.playing = true; P.tStart = P.t; P.t0 = performance.now();
-  if (P.audio) { P.audio.playbackRate = P.speed; P.audio.currentTime = P.t; P.audio.play().catch(() => {}); }
+  if (P.audio) { Env.ensure(); Env.attach(P.audio); P.audio.playbackRate = P.speed; P.audio.currentTime = P.t; P.audio.play().catch(() => {}); }
   $("#play").textContent = "❚❚";
 }
 function pause() { P.playing = false; P.audio?.pause(); $("#play").textContent = "▶"; }
@@ -464,7 +701,56 @@ function drawTimelineInner() {
     g.fillText("audio", X(r.audio_offset) + 3, H - 8);
   }
   g.fillStyle = css("--bad"); g.fillRect(X(P.t) - 1, 0, 2, H);
+  drawServos();
 }
+// ---- servo rack: every servo's DIAL angle over the motion. dial = s0 + sign * q (demo.json calibration, the angle the
+// robot's servo is told to go to); each row is scaled to the servo's allowed window (the shaded band = the window).
+function drawServos() {
+  const c = $("#servos"), r = P.res;
+  if (!c || c.classList.contains("off")) return;
+  const dpr = devicePixelRatio, W = c.clientWidth, H = c.clientHeight;
+  if (!W) return;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = W * dpr; c.height = H * dpr; }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  const js = model?.joints;
+  const mono = css("--mono") || "monospace";
+  g.font = `600 9.5px ${mono}`; g.textBaseline = "middle";
+  if (!js || !r?.q_cmd?.length) { g.fillStyle = css("--faint"); g.fillText(js ? "no motion loaded" : "loading model …", 10, H / 2); return; }
+  const x0 = 176, x1 = W - 118, n = js.length, rowH = (H - 6) / n;
+  const X = (t) => x0 + (x1 - x0) * t / r.duration;
+  const k = frameOf(P.t);
+  js.forEach((j, i) => {
+    const y = 3 + i * rowH, d = j.demo;
+    const dial = (kk) => d ? d.s0 + d.sign * r.q_cmd[kk][i] : r.q_cmd[kk][i];
+    const lo = d ? Math.min(d.s0 + d.sign * d.lo * DEG, d.s0 + d.sign * d.hi * DEG) : -90, hi = d ? Math.max(d.s0 + d.sign * d.lo * DEG, d.s0 + d.sign * d.hi * DEG) : 90;
+    g.fillStyle = css("--faint"); g.fillText(`ID ${String(j.servo_id).padStart(2)}  ${j.name}`, 8, y + rowH / 2);
+    g.fillStyle = css("--line-2"); g.fillRect(x0, y + 1, x1 - x0, rowH - 2);
+    const Y = (v) => y + rowH - 2 - (Math.min(hi, Math.max(lo, v)) - lo) / Math.max(1, hi - lo) * (rowH - 4);
+    g.strokeStyle = css(`--curve-${(i % 5) + 1}`); g.lineWidth = 1.2; g.beginPath();
+    const step = Math.max(1, Math.floor(r.q_cmd.length / (x1 - x0)));
+    for (let kk = 0; kk < r.q_cmd.length; kk += step) { const px = X(r.t ? r.t[kk] ?? kk / r.fps : kk / r.fps), py = Y(dial(kk)); kk ? g.lineTo(px, py) : g.moveTo(px, py); }
+    g.stroke();
+    g.fillStyle = css("--muted"); g.textAlign = "right";
+    g.fillText(`${dial(k).toFixed(1)}°`, W - 62, y + rowH / 2);
+    g.fillStyle = css("--faint"); g.fillText(`${lo.toFixed(0)}–${hi.toFixed(0)}`, W - 4, y + rowH / 2);
+    g.textAlign = "left";
+  });
+  g.fillStyle = css("--bad"); g.fillRect(X(P.t) - 1, 0, 2, H);
+}
+$("#servos")?.addEventListener("pointerdown", (ev) => {
+  if (!P.res) return;
+  const rect = ev.target.getBoundingClientRect();
+  const x0 = 176, x1 = rect.width - 118;
+  seek((ev.clientX - rect.left - x0) / (x1 - x0) * P.res.duration);
+});
+$("#servo-toggle")?.addEventListener("click", (ev) => {
+  const off = $("#servos").classList.toggle("off");
+  ev.currentTarget.classList.toggle("on", !off);
+  drawTimeline();
+});
+new ResizeObserver(() => drawServos()).observe($("#servos"));
 $("#timeline").addEventListener("pointerdown", (ev) => {
   if (!P.res) return;
   const rect = ev.target.getBoundingClientRect();
@@ -556,26 +842,32 @@ async function initGestures() {
 
 // ================================================================ pose
 let model = null, pose = [], poseTimer = null;
+// servo dial angle of joint i at model angle q (rad): demo.json calibration, dial = s0 + sign * deg(q)
+const dial = (j, q) => j.demo ? j.demo.s0 + j.demo.sign * q * DEG : null;
+const poseLabel = (j, q) => `${(q * DEG).toFixed(1)}°` + (j.demo ? ` · dial ${dial(j, q).toFixed(1)}°` : "");
 function initPose() {
+  // the sliders span the demo's measured servo window (so the dashboard cannot ask for a pose the robot refuses)
+  const lim = (j) => j.demo ? [j.demo.lo, j.demo.hi] : [j.lower, j.upper];
   pose = model.joints.map((j) => j.home);
   let html = "", grp = "";
   model.joints.forEach((j, i) => {
     if (j.group !== grp) { grp = j.group; html += `<div class="grp">${grp}</div>`; }
-    html += `<label class="j"><span>${j.name}</span><output id="jv${i}">${(j.home * DEG).toFixed(1)}°</output>` +
-      `<input type="range" data-i="${i}" min="${(j.lower * DEG).toFixed(0)}" max="${(j.upper * DEG).toFixed(0)}" step="0.5" value="${(j.home * DEG).toFixed(1)}"></label>`;
+    const [lo, hi] = lim(j);
+    html += `<label class="j"><span>${j.name} <output id="jm${i}" class="meas"></output></span><output id="jv${i}">${poseLabel(j, j.home)}</output>` +
+      `<input type="range" data-i="${i}" min="${(lo * DEG).toFixed(1)}" max="${(hi * DEG).toFixed(1)}" step="0.5" value="${(j.home * DEG).toFixed(1)}"></label>`;
   });
   $("#sliders").innerHTML = html;
   $("#sliders").oninput = (ev) => {
     const i = +ev.target.dataset.i;
     pose[i] = ev.target.value / DEG;
-    $(`#jv${i}`).value = `${(+ev.target.value).toFixed(1)}°`;
+    $(`#jv${i}`).value = poseLabel(model.joints[i], pose[i]);
     sendPose();
   };
   $("#pose-home").onclick = () => { pose = model.joints.map((j) => j.home); syncSliders(); sendPose(); };
   $("#pose-zero").onclick = () => { model.joints.forEach((j, i) => { if (j.group === "arm") pose[i] = 0; }); syncSliders(); sendPose(); };
 }
 function syncSliders() {
-  $$("#sliders input").forEach((el) => { const i = +el.dataset.i; el.value = pose[i] * DEG; $(`#jv${i}`).value = `${(pose[i] * DEG).toFixed(1)}°`; });
+  $$("#sliders input").forEach((el) => { const i = +el.dataset.i; el.value = pose[i] * DEG; $(`#jv${i}`).value = poseLabel(model.joints[i], pose[i]); });
 }
 let poseBusy = false, posePending = false;
 async function sendPose() {  // one request in flight; slider moves that arrive meanwhile collapse into one newest request
@@ -591,8 +883,210 @@ async function sendPoseNow() {
   P.res = null; pause(); V.setCop(null);
   setBodies(r.bodies);
   if (r.report) $("#pose-report").textContent = `clearance ${r.report.clearance_mm} mm · balance ${r.report.balance_margin_mm} mm` + (r.report.projected ? "\n↳ arm projected clear of the body" : "");
-  if ($("#pose-live").checked) api("/api/robot/pose", { q: r.q, move_ms: 200 }).catch(() => {});
+  if ($("#pose-live").checked)
+    api("/api/robot/pose", { q: r.q, move_ms: 200 })
+      .then(() => $("#pose-report").classList.remove("err"))
+      .catch((e) => { $("#pose-report").textContent = "ROBOT: " + e.message; $("#pose-report").classList.add("err"); });
   drawTimeline();
+}
+
+// ================================================================ demo build (config/demo.json, ZLink v1.3 DEMO)
+// The cockpit scene (cockpit.js, mirror of the firmware's cockpit.c) follows the twin: the playing result's torso and
+// pelvis channels, else the connected robot's commanded pose, else rest. While the Demo tab is open the 3D chest
+// screen shows the cockpit too (TFT mode 5), like the robot's display in the demo build.
+const DEMO = {
+  cfg: null, ck: null, info: null, style: 0, routine: null, robot: null, lineAudio: null, lastKey: "", thumb: 0, cam: false, viewAt: 0,
+  chosen() {
+    if (P.res?.demo && P.res.bodies?.length) {
+      const k = frameOf(P.t), c = P.res.demo.channels[Math.min(k, P.res.demo.channels.length - 1)];
+      return { yaw: c[0], sway: c[1], bob: c[2], playing: P.playing };
+    }
+    if (P.res?.q_cmd?.length) return { ...channelsFromQ(this.cfg, this.info.joints, this.info.home, P.res.q_cmd[frameOf(P.t)]), playing: P.playing };
+    if (this.robot?.state) return { ...channelsFromQ(this.cfg, this.info.joints, this.info.home, this.robot.state.q_cmd_deg), playing: false };
+    return { yaw: 0, sway: 0, bob: 0, playing: false };
+  },
+  // arm joints (rad from home) of the pose the twin shows: preview result, else the robot's commanded pose
+  arms() {
+    const names = ["left_shoulder_pitch", "left_shoulder_roll", "left_elbow", "right_shoulder_pitch", "right_shoulder_roll", "right_elbow"];
+    let qDeg = null;
+    if (P.res?.q_cmd?.length) qDeg = P.res.q_cmd[frameOf(P.t)];
+    else if (this.robot?.state) qDeg = this.robot.state.q_cmd_deg;
+    if (!qDeg) return [0, 0, 0, 0, 0, 0];
+    return names.map((n) => { const j = this.info.joints.indexOf(n); return j < 0 ? 0 : qDeg[j] * Math.PI / 180 - this.info.home[j]; });
+  },
+  input(now) {
+    const ch = this.chosen();
+    let voice = 0;
+    if (audioPlaying(this.lineAudio)) voice = Env.read(this.lineAudio, now) ?? 0.5 + 0.4 * Math.sin(now / 70);
+    else if ((P.res?.demo || P.res?.show) && audioPlaying(P.audio)) voice = Env.read(P.audio, now) ?? 0.5 + 0.4 * Math.sin(now / 70);
+    const st = this.robot?.state, f = st?.flags || {};
+    const flags = (st ? (f.torque_on ? F_TORQUE : 0) | (f.estop ? F_ESTOP : 0) | F_LINK : F_TORQUE) | (ch.playing ? F_PLAYING : 0);
+    const label = P.res?.demo ? this.cfg.routines[P.res.demo.routine].title : P.res?.show ? P.res.show.title : "ZANG";
+    return { yaw: ch.yaw, sway: ch.sway, bob: ch.bob, voice: Math.max(0, Math.min(1, voice)), t_ms: Math.round(now), flags, label, arm: this.arms() };
+  },
+  // called from TFT.draw (40-55 ms cadence): big canvas while the tab is open, the 96 px chest texture always
+  draw(now, smallCtx) {
+    const big = $('[data-panel="demo"]').classList.contains("on");
+    if (this.cam) {   // camera view: the robot shows its camera on its own display; here only "CAM"
+      if (big) { drawCamScreen($("#cockpit").getContext("2d"), 240, now); smallCtx.drawImage($("#cockpit"), 0, 0, 96, 96); }
+      else drawCamScreen(smallCtx, 96, now);
+      return true;
+    }
+    const inp = this.input(now);
+    this.ck.render(this.style, inp);
+    if (big) {
+      this.ck.blit($("#cockpit").getContext("2d"));
+      smallCtx.drawImage($("#cockpit"), 0, 0, 96, 96);
+      if (now - (this.thumbAt || 0) > 350) { this.thumbAt = now; this.drawThumb(this.thumb++ % this.cfg.styles.length, now); }
+    } else {
+      this.ck.blit(smallCtx, 96);
+    }
+    return true;
+  },
+  drawThumb(i, now) {
+    const t = now / 1000, inp = { yaw: 22 * Math.sin(t * 0.7 + i), sway: 3 * Math.sin(t * 1.1 + i), bob: 5 + 4 * Math.sin(t * 0.9),
+      voice: 0.6, t_ms: Math.round(now), flags: F_TORQUE | F_LINK, label: "" };
+    this.ck.render(i, inp);
+    this.ck.blit($(`#demo-styles button[data-style="${i}"] canvas`).getContext("2d"), 100);
+  },
+};
+window.__demo = DEMO;
+
+async function initDemo() {
+  const info = await api("/api/demo");
+  DEMO.info = info; DEMO.cfg = info.config;
+  DEMO.ck = new Cockpit(info.config, info.font);
+  DEMO.style = Math.min(+store.get("zang.demo.style", 0) || 0, DEMO.cfg.styles.length - 1);
+  const cfg = DEMO.cfg;
+  $("#demo-styles").innerHTML = cfg.styles.map((st, i) =>
+    `<button data-style="${i}" title="${esc(st.title)} (${st.art || "cockpit"})" role="option">` +
+    `<canvas width="100" height="100"></canvas>${esc(st.title.split(" ")[0])}</button>`).join("");
+  cfg.styles.forEach((_, i) => DEMO.drawThumb(i, 1000 + i * 700));
+  markStyle();
+  $("#demo-styles").onclick = (ev) => { const b = ev.target.closest("button[data-style]"); if (b) selectStyle(+b.dataset.style, true); };
+  const secs = (r) => (r.duration_ms / 1000).toFixed(r.duration_ms % 1000 ? 1 : 0);
+  $("#demo-routines").innerHTML = cfg.routines.map((r) =>
+    `<button data-routine="${esc(r.name)}"><b>${esc(r.title)}</b><small>${secs(r)} s${r.loop ? " · loop" : ""}${r.cues.length ? ` · ${r.cues.length} line${r.cues.length > 1 ? "s" : ""}` : ""}</small></button>`).join("");
+  $("#demo-routines").onclick = (ev) => {
+    const b = ev.target.closest("button[data-routine]");
+    if (b) busy(b, () => previewRoutine(b.dataset.routine, true));
+  };
+  initShow();
+  const voices = info.voices, have = Object.values(voices).filter(Boolean).length;
+  $("#demo-lines").innerHTML = cfg.lines.map((ln, i) =>
+    `<div class="ln"><button data-line="${i}" title="Play here" ${voices[ln.name] ? "" : "disabled"}>▶</button>` +
+    `<span><span class="who">${ln.speaker}</span>${esc(ln.text)}</span><button class="robot" data-say="${i}" title="Say it on the robot">ROBOT</button></div>`).join("");
+  $("#demo-voice-note").innerHTML = have === cfg.lines.length ? `${have} lines rendered · copy <code>out/sdcard/</code> to the SD card root`
+    : `${have}/${cfg.lines.length} lines rendered: run <code>make demo-voices</code>`;
+  $("#demo-lines").onclick = (ev) => {
+    const b = ev.target.closest("button");
+    if (!b) return;
+    if (b.dataset.line != null) {
+      DEMO.lineAudio?.pause();
+      Env.ensure();
+      DEMO.lineAudio = new Audio(voices[cfg.lines[+b.dataset.line].name]);
+      Env.attach(DEMO.lineAudio);
+      DEMO.lineAudio.play().catch(() => {});
+    } else if (b.dataset.say != null) {
+      demoSend("say", { line: +b.dataset.say });
+    }
+  };
+  $("#demo-gain").addEventListener("input", (e) => (e.target.nextElementSibling.value = `${e.target.value}%`));
+  $("#demo-gain").addEventListener("change", (e) => demoSend("gain", { percent: +e.target.value }));
+  const demoConnect = async (how) => {
+    const r = how === "usb" ? await connectUsb("#demo-usb") : await api("/api/robot/connect", { host: $("#demo-host").value, port: 4210 });
+    if (how !== "usb") $("#host").value = $("#demo-host").value;
+    const isDemo = !!(r.info.fw_ver & 0x4000), via = how === "usb" ? `USB ${r.target}` : "Wi-Fi";
+    demoNote(isDemo ? `Connected to ${r.info.name} over ${via} · demo build ✓ · rtt ${r.rtt_ms} ms` :
+      `Connected to ${r.info.name} over ${via}, but it runs the normal firmware: flash the demo build (make demo-p4-flash)`, isDemo);
+    if (isDemo) { demoSend("style", { style: DEMO.style }); demoSend("gain", { percent: +$("#demo-gain").value }); }
+  };
+  $$("#demo-view button").forEach((b) => (b.onclick = () => setDemoView(b.dataset.view, true)));
+  $("#demo-connect").onclick = () => busy($("#demo-connect"), () => demoConnect("wifi"));
+  $("#demo-usb-connect").onclick = () => busy($("#demo-usb-connect"), () => demoConnect("usb"));
+  loadPorts().then((ports) => { if (ports.length) demoNote(`USB port found: ${ports[0].device} (${ports[0].description}). Press USB connect.`, null); });
+  $("#demo-torque").onclick = () => api("/api/robot/torque", {}).catch((e) => alert(e.message));
+  $("#demo-estop").onclick = () => { pause(); api("/api/robot/estop", {}).catch((e) => alert(e.message)); };
+  $("#demo-stop").onclick = () => { pause(); seek(P.res ? P.res.duration : 0); demoSend("stop", {}); };
+}
+// Chest display: the pilot, or the robot's camera on its own screen. Sends DISPLAY_MODE only (3 = camera preview, 5 = pilot, style
+// kept); the camera frames are drawn by the robot and never streamed to the dashboard.
+async function setDemoView(v, send) {
+  DEMO.cam = v === "camera";
+  DEMO.viewAt = Date.now();
+  $$("#demo-view button").forEach((x) => x.classList.toggle("on", x.dataset.view === v));
+  $("#demo-cam-note").textContent = DEMO.cam ? "Camera: the robot shows its OV camera on its own display. Nothing is streamed here; the twin shows CAM." : "";
+  if (!send) return;
+  try {
+    const r = await api("/api/display/mode", DEMO.cam ? { mode: 3 } : { mode: 5, image_id: 0xffff });
+    if (!r.sent) demoNote("Preview only: connect the robot to switch its display.", null);
+    else demoNote(DEMO.cam ? "Robot display: camera." : "Robot display: pilot.", true);
+  } catch (e) { demoNote(e.message, false); }
+}
+function markStyle() {
+  $$("#demo-styles button").forEach((b) => b.classList.toggle("on", +b.dataset.style === DEMO.style));
+  const st = DEMO.cfg.styles[DEMO.style];
+  const art = { cockpit: "sci-fi cockpit", realistic: "realistic", anime: "anime", comic: "comic book", pixel: "8-bit pixel art",
+    sketch: "pencil sketch", portrait: "realistic portrait", clay: "clay toon" }[st.art || "cockpit"];
+  $("#cockpit-note").textContent = `${st.title}: ${art}${st.pilots > 1 ? " · 2 pilots" : ""}. What people in front of the robot see through its chest window.`;
+}
+function selectStyle(i, send) {
+  DEMO.style = i;
+  store.set("zang.demo.style", i);
+  markStyle();
+  if (send) { if (DEMO.cam) setDemoView("pilot", false); demoSend("style", { style: i }); }   // a style change shows the pilot
+}
+// ---- the SD show (tools/gen_show.py): each movement previews here from its .zact (what the robot plays), the robot plays
+// the whole list in a loop (ZLink v1.4 DEMO SHOW)
+async function initShow() {
+  const sh = await api("/api/show");
+  DEMO.show = sh;
+  const total = sh.items.reduce((a, it) => a + it.seconds, 0);
+  $("#show-items").innerHTML = sh.items.map((it) =>
+    `<button data-item="${it.item}" title="${esc(it.text)}"><b>${String(it.item + 1).padStart(2, "0")} ${esc(it.title)}</b><small>${it.seconds.toFixed(1)} s · ${esc(it.speaker)}</small></button>`).join("");
+  $("#show-note").innerHTML = sh.items.length ? `${sh.items.length} movements · ${Math.round(total)} s per loop · copy <code>out/sdcard/</code> to the SD card root. Click one to preview it on the twin (and on the robot when connected).`
+    : esc(sh.note || "no show");
+  $("#show-items").onclick = (ev) => {
+    const b = ev.target.closest("button[data-item]");
+    if (b) busy(b, () => previewShow(+b.dataset.item, true));
+  };
+  $("#show-play").onclick = () => demoSend("show", {});
+  $("#show-stop").onclick = () => { pause(); api("/api/robot/show_stop", {}).catch(() => {}); demoSend("stop", {}); };
+  $("#show-usb").onclick = () => api("/api/robot/show_stream", {})
+    .then((r) => demoNote(`Streaming ${r.items} movements to the robot over USB...`, true))
+    .catch((e) => demoNote(e.message, false));
+}
+async function previewShow(item, send) {
+  const r = await api("/api/show/preview", { item, physics: true });
+  $$("#show-items button").forEach((b) => b.classList.toggle("on", +b.dataset.item === item));
+  const anime = DEMO.cfg.styles.findIndex((st) => st.art === "anime");
+  if (anime >= 0 && DEMO.style !== anime) selectStyle(anime, false);
+  load(r);
+  TFT.mode = $('[data-panel="demo"]').classList.contains("on") ? 5 : TFT.mode;
+  if (send && $("#demo-on-robot").checked) demoSend("show", { item, once: true });
+}
+async function previewRoutine(name, send) {
+  const r = await api("/api/demo/preview", { routine: name, gain: +$("#demo-gain").value / 100, mute: !$("#demo-voice").checked, physics: true });
+  $$("#demo-routines button").forEach((b) => b.classList.toggle("on", b.dataset.routine === name));
+  load(r);
+  TFT.mode = $('[data-panel="demo"]').classList.contains("on") ? 5 : TFT.mode;
+  if (send && $("#demo-on-robot").checked) demoSend("play", { routine: name, mute: !$("#demo-voice").checked });
+}
+async function demoSend(action, body) {
+  try {
+    const r = await api(`/api/demo/${action}`, body);
+    if (r.sent) demoNote(`Sent ${action.toUpperCase()} to the robot ✓`, true);
+  } catch (e) { demoNote(e.message, false); }
+}
+function demoNote(text, ok) {
+  const el = $("#demo-status");
+  el.textContent = text;
+  el.className = `hint ${ok ? "ok" : ok === false ? "bad" : ""}`;
+}
+function demoState(s) {
+  DEMO.robot = s.connected ? s : null;
+  const dm = s.state?.display_mode;
+  if (dm != null && Date.now() - DEMO.viewAt > 2000 && (dm === 3) !== DEMO.cam && (dm === 3 || dm === 5)) setDemoView(dm === 3 ? "camera" : "pilot", false);
 }
 
 // ================================================================ RL policies (rl/runs_index.py via /api/policies)
@@ -704,6 +1198,34 @@ $("#connect").onclick = () => busy($("#connect"), async () => {
   const r = await api("/api/robot/connect", { host: $("#host").value, port: +$("#port").value });
   $("#robot-state").textContent = `connected: ${r.info.name} fw ${r.info.fw_ver} · rtt ${r.rtt_ms} ms`;
 });
+// ---- USB ports (ZLink over the USB cable; GET /api/ports)
+const USB = { ports: [] };
+async function loadPorts() {
+  try { USB.ports = (await api("/api/ports")).ports; } catch { USB.ports = []; }
+  const opts = USB.ports.length
+    ? USB.ports.map((p) => `<option value="${esc(p.device)}">${esc(p.device)} · ${esc(p.description || "serial")}${p.espressif ? " (Espressif)" : ""}</option>`).join("")
+    : '<option value="">no USB port found</option>';
+  for (const id of ["#usb-port", "#demo-usb"]) {
+    const el = $(id); if (!el) continue;
+    const cur = el.value;
+    el.innerHTML = opts;
+    if (cur && USB.ports.some((p) => p.device === cur)) el.value = cur;
+  }
+  return USB.ports;
+}
+async function connectUsb(sel) {
+  const dev = $(sel).value;
+  if (!dev) throw new Error("No USB port found. Plug the board's USB header in, press ↻, and close any serial monitor that holds the port.");
+  const r = await api("/api/robot/connect", { host: "serial:" + dev });
+  $("#host").value = "serial:" + dev;
+  return r;
+}
+$("#connect-usb").onclick = () => busy($("#connect-usb"), async () => {
+  const r = await connectUsb("#usb-port");
+  $("#robot-state").textContent = `connected over USB (${r.target}): ${r.info.name} fw ${r.info.fw_ver} · rtt ${r.rtt_ms} ms`;
+});
+$("#usb-refresh").onclick = loadPorts;
+$("#demo-usb-refresh").onclick = loadPorts;
 for (const [id, act] of [["#torque", "torque"], ["#home", "home"], ["#hold", "hold"], ["#estop", "estop"]])
   $(id).onclick = () => api(`/api/robot/${act}`, {}).catch((e) => alert(e.message));
 $("#robot-play").onclick = () => (P.res ? api("/api/robot/play", { id: P.res.id }).then(play).catch((e) => alert(e.message)) : alert("Generate a motion first."));
@@ -711,6 +1233,14 @@ setInterval(async () => {
   try {
     const s = await api("/api/robot/state");
     $("#sb-server").className = "ok";
+    demoState(s);
+    if (s.show_usb) {   // the USB show: which movement is playing
+      const u = s.show_usb, it = DEMO.show?.items?.find((x) => x.item === u.item);
+      if (u.error) demoNote(`USB show stopped: ${u.error}`, false);
+      else if (u.done) demoNote(`USB show: all ${u.n} movements played`, true);
+      else if (it) demoNote(`USB show: ${String(it.item + 1).padStart(2, "0")} ${it.title} ...`, true);
+      $$("#show-items button").forEach((b) => b.classList.toggle("on", +b.dataset.item === u.item && !u.done));
+    }
     if (!s.connected) { chip("#chip-robot", null); $("#sb-link").textContent = "link offline"; return; }
     const f = s.state?.flags || {};
     chip("#chip-robot", !f.estop);
@@ -719,10 +1249,20 @@ setInterval(async () => {
       const url = `/api/robot/camera.jpg?f=${s.camera_frame}`;
       TFT.camImg.src = url; $("#cam-img").src = url;
     }
-    $("#sb-link").textContent = `link ${s.info?.name ?? ""} · rtt ${s.rtt_ms ?? "?"} ms${f.estop ? " · E-STOP" : f.streaming ? " · streaming" : ""}`;
+    $("#sb-link").textContent = `link ${s.info?.name ?? ""} · ${s.transport === "usb" ? "USB " + (s.target ?? "") : "Wi-Fi"} · rtt ${s.rtt_ms ?? "?"} ms${f.estop ? " · E-STOP" : f.streaming ? " · streaming" : ""}`;
+    // live readback: the angle each servo REPORTS (torque off: move a joint by hand and watch it) as model deg and dial deg
+    const inWin = (j, q) => !j.demo || (q >= j.demo.lo * DEG - 3 && q <= j.demo.hi * DEG + 3);
+    if (s.state && $('[data-panel="pose"]').classList.contains("on"))
+      model.joints.forEach((j, i) => {
+        const el = $(`#jm${i}`), q = s.state.q_meas_deg[i];
+        if (!el) return;
+        const dead = (s.not_reading || []).includes(i);
+        el.textContent = dead ? "· robot: NO REPLY" : `· robot ${dial(j, q / DEG)?.toFixed(1) ?? q.toFixed(1)}°` + (inWin(j, q) ? "" : " OUT");
+        el.classList.toggle("bad", dead || !inWin(j, q));
+      });
     if (s.state && $('[data-panel="device"]').classList.contains("on"))
-      $("#robot-state").textContent = "joint                    meas     cmd\n" + model.joints.map((j, i) =>
-        `${j.name.padEnd(22)} ${s.state.q_meas_deg[i].toFixed(1).padStart(7)} ${s.state.q_cmd_deg[i].toFixed(1).padStart(7)}`).join("\n") +
+      $("#robot-state").textContent = "ID joint                    meas    dial     cmd\n" + model.joints.map((j, i) =>
+        `${String(j.servo_id).padStart(2)} ${j.name.padEnd(22)} ${s.state.q_meas_deg[i].toFixed(1).padStart(7)} ${(dial(j, s.state.q_meas_deg[i] / DEG) ?? 0).toFixed(1).padStart(7)} ${s.state.q_cmd_deg[i].toFixed(1).padStart(7)}${(s.not_reading || []).includes(i) ? "  NO REPLY" : inWin(j, s.state.q_meas_deg[i]) ? "" : "  OUT OF WINDOW"}`).join("\n") +
         `\n\nvbat ${s.state.vbat_mv} mV · temp ${s.state.temp_max_c} °C\nflags ${Object.entries(f).filter(([, v]) => v).map(([k]) => k).join(" ")}`;
   } catch { $("#sb-server").className = ""; }
 }, 400);
@@ -738,6 +1278,8 @@ $$("#tabs button").forEach((b) => (b.onclick = () => {
   $$("#tabs button").forEach((x) => x.classList.toggle("on", x === b));
   $$(".panel").forEach((p) => p.classList.toggle("on", p.dataset.panel === b.dataset.tab));
   if (b.dataset.tab === "policies" && !POL.loaded) loadPolicies();
+  if (b.dataset.tab === "demo" || b.dataset.tab === "device") loadPorts();
+  if (b.dataset.tab === "demo") { TFT.mode = 5; DEMO.lastKey = ""; } else if (TFT.mode === 5) TFT.mode = DEMO.cam ? 3 : 0;
 }));
 $("#play").onclick = () => (P.playing ? pause() : play());
 $("#to-start").onclick = () => seek(0);
@@ -806,7 +1348,8 @@ function webglStatus() {
   for (const [name, fn] of [["gestures", initGestures], ["pose", initPose]]) {
     try { fn(); } catch (e) { reportError(name, e); }
   }
-  try { initDisplay(await api("/api/faces")); } catch (e) { reportError("display", e); }
+  try { await initDisplay(await api("/api/faces")); } catch (e) { reportError("display", e); }
+  try { await initDemo(); } catch (e) { reportError("demo", e); }
   drawTimeline();
   $("#sb-model").textContent = `${model.joints.length} joints · ${model.bodies.length - 1} bodies · chest TFT ${model.display ? model.display.opening_mm[0] + " mm " + model.display.shape : "none"}`;
   const st = await api("/api/status");
@@ -816,6 +1359,40 @@ function webglStatus() {
   if (h.get("theme")) setTheme(h.get("theme"));
   if (h.get("tab")) $(`#tabs [data-tab="${h.get("tab")}"]`)?.click();
   if (h.get("emotion")) $(`#emotions [data-emo="${h.get("emotion")}"]`)?.click();
+  // Display-tab hooks: #tab=display&screen=boot&progress=0.6&clock=754&phase=0.3 · &ring=1|2|3&level=0.7 · &status=1&battery=40&wifi=2
+  //                    · &sysevent=hello&voice=hi · &bootseq=1 · &emotion=joy
+  if (TFT.anim) {
+    if (h.has("phase")) TFT.anim.phase = +h.get("phase");
+    if (h.has("clock")) { $("#scr-clock").value = h.get("clock"); $("#scr-clock").nextElementSibling.value = hhmm(+h.get("clock")); }
+    if (h.has("progress")) { $("#scr-prog").value = h.get("progress"); $("#scr-prog").nextElementSibling.value = (+h.get("progress")).toFixed(2); }
+    if (h.has("ring")) {
+      const key = { 1: "listen", 2: "think", 3: "speak" }[h.get("ring")];
+      if (h.has("level")) { $("#ind-level").value = h.get("level"); $("#ind-level").nextElementSibling.value = (+h.get("level")).toFixed(2); }
+      if (key) { $(`#ind-${key}`).checked = true; syncIndicators(key); }
+    }
+    if (h.has("status")) {
+      $("#st-on").checked = h.get("status") !== "0";
+      if (h.has("battery")) $("#st-batt").value = h.get("battery");
+      if (h.has("wifi")) $("#st-wifi").value = h.get("wifi");
+      syncStatus(true);
+    }
+    if (h.has("screen")) {
+      const n = h.get("screen"), id = /^\d+$/.test(n) ? +n : SCREEN_NAMES.indexOf(n);
+      if (id >= 0) { showScreen(id); if (h.has("progress")) TFT.anim.screen.progress = +h.get("progress"); }
+    }
+    if (h.has("sysevent") || h.has("bootseq")) {
+      if (h.has("voice") && SYS.cfg) { SYS.voice = h.get("voice"); $("#sys-voice").value = SYS.voice; renderSysRows(); }
+      if (h.has("bootseq")) playBoot(); else playEvent(h.get("sysevent"));
+    }
+  }
+  // Demo-tab hooks: #tab=demo&style=6&routine=groove&seek=2.4
+  if (h.has("style") && DEMO.ck) selectStyle(+h.get("style"), false);
+  if (h.get("chest") === "camera") setDemoView("camera", false);   // #tab=demo&chest=camera : start in camera view
+  if (h.has("routine") && DEMO.cfg) {
+    await previewRoutine(h.get("routine"), false);
+    if (h.has("seek")) { pause(); seek(+h.get("seek")); }
+  }
+  if (h.has("scrollto")) $(`#${h.get("scrollto")}`)?.scrollIntoView({ block: "start" });   // #scrollto=sysevents (screenshots)
   if (h.has("compose")) {
     await compose();
     if (h.has("seek")) { pause(); seek(+h.get("seek")); }

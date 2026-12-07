@@ -15,7 +15,11 @@ TYPES = {0x01: "hello", 0x02: "hello_ack", 0x03: "ping", 0x04: "pong", 0x10: "jo
          0x11: "traj_chunk", 0x12: "stream_start", 0x13: "stream_end", 0x30: "state", 0x40: "cmd", 0x41: "ack",
          # v1.1
          0x22: "camera_frame", 0x42: "calib_report", 0x70: "face_set", 0x71: "face_params", 0x72: "face_track",
-         0x73: "display_image", 0x74: "display_text", 0x75: "display_mode_msg"}
+         0x73: "display_image", 0x74: "display_text", 0x75: "display_mode_msg",
+         # v1.3
+         0x78: "demo"}
+# Python-only so far (ZLINK.md v1.2 GAZE_TRACK, SYS_EVENT have no C codec yet): skipped with a note, not an error.
+PY_ONLY = {0x76: "gaze_track", 0x77: "sys_event"}
 # JSON field name -> C field name, where they differ
 RENAME = {"state": {"q_meas_cdeg": "q_meas_cdeg", "q_cmd_cdeg": "q_cmd_cdeg"}}
 
@@ -85,6 +89,9 @@ def main():
     pre_all, rows = [], []
     for v in d["vectors"]:
         msg = TYPES.get(v["type"])
+        if msg is None and v["type"] in PY_ONLY:
+            print(f"gen_vectors_h: skipping {v['name']} ({PY_ONLY[v['type']]}: no C codec yet)")
+            continue
         if msg is None:
             sys.exit(f"vector {v['name']}: type 0x{v['type']:02x} unknown to the generator")
         pre, init = c_fields(msg, v["fields"], v["name"], len(v["payload_hex"]) // 2)

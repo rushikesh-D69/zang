@@ -1,0 +1,20 @@
+menu "Zang link"
+    config ZANG_LINK_USB
+        bool "ZLink over the USB-Serial-JTAG port (the cable used for flashing and logs)"
+        default y
+        help
+            The studio can connect to the robot over USB (device /dev/ttyACM0, "serial:" in the Device / Demo tab) with
+            the same ZLink frames as over Wi-Fi, no C2 and no network needed. The console shares the port: log lines
+            appear between frames and the host resynchronises on the frame magic. Only the studio's own traffic makes
+            the port "active" (a valid frame within the last 3 s), so plain `idf.py monitor` sessions are unaffected.
+    config ZANG_LINK_USB_TX_BYTES
+        int "USB transmit ring buffer (bytes; keep under 16384 so it stays in internal RAM)"
+        depends on ZANG_LINK_USB
+        range 4096 15000
+        default 12288
+    config ZANG_LINK_USB_RX_BYTES
+        int "USB receive ring buffer (bytes; keep under 16384 so it stays in internal RAM)"
+        depends on ZANG_LINK_USB
+        range 2048 15000
+        default 6144
+endmenu

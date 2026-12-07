@@ -1,0 +1,6 @@
+# ---- ESP32-P4 silicon revision v1.x (ZANG_P4_REV=1; `make demo P4REV=1`, the default). esptool on the Quad front said:
+# "Chip is ESP32-P4 (revision v1.3)". ESP-IDF 5.5 builds for rev < v3.0 and for rev >= v3.0 are mutually exclusive: an image
+# for the wrong one is refused by esptool ("requires chip revision in range v3.1 - v3.99") and by the bootloader. For rev v3.x
+# chips build with P4REV=3 (no overlay: the IDF default, v3.1+).
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y

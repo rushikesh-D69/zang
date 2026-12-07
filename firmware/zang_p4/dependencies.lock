@@ -23,6 +23,16 @@ dependencies:
       registry_url: https://components.espressif.com
       type: service
     version: 1.1.6
+  espressif/esp-dsp:
+    component_hash: ed9ac175b14e0414399a2b33c525579414b5bad19a2a67b12ea212def96f9a98
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.8.2
   espressif/esp_cam_sensor:
     component_hash: 80d07d12ac94b5bd02c0feb81a9d6500f8c2bcae1f2cbb6ad882e20c39a84d35
     dependencies:
@@ -49,6 +59,20 @@ dependencies:
     - esp32c61
     - esp32s31
     version: 2.7.0
+  espressif/esp_h264:
+    component_hash: c32e94b137aef712b5a347bf0c29d59eecfbcdbf62a0b6848810c8ecbe363261
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    targets:
+    - esp32s3
+    - esp32s31
+    - esp32p4
+    version: 1.5.0
   espressif/esp_hosted:
     component_hash: 0dbfbec0c1cbb1bb854b16aa66457bb6b70debf677903134c769ef5874669803
     dependencies:
@@ -156,13 +180,15 @@ dependencies:
       type: idf
     version: 5.5.6
 direct_dependencies:
+- espressif/esp-dsp
 - espressif/esp_cam_sensor
+- espressif/esp_h264
 - espressif/esp_hosted
 - espressif/esp_lcd_gc9a01
 - espressif/esp_lcd_ili9341
 - espressif/esp_wifi_remote
 - espressif/mdns
 - idf
-manifest_hash: db2ed673a8032d5a18a8eaa53c5e44db8a28b4d43e370d0309edb20cb563638c
+manifest_hash: 394904adb6aa3331eec2307b0e8e0b2f28214c8fe2978c9d820b6b2d602ba404
 target: esp32p4
 version: 2.0.0

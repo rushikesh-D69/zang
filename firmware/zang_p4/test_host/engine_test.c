@@ -5,12 +5,14 @@
 #include "face_engine.h"
 
 static int fails;
-#define CHECK(c)                                                              \
-    do {                                                                      \
-        if (!(c)) {                                                           \
-            printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);             \
-            fails++;                                                          \
-        }                                                                     \
+#define CHECK(c)                                                                                                       \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(c))                                                                                                      \
+        {                                                                                                              \
+            printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);                                                      \
+            fails++;                                                                                                   \
+        }                                                                                                              \
     } while (0)
 #define NEAR(a, b, tol) (fabsf((a) - (b)) <= (tol))
 
@@ -68,15 +70,19 @@ static void test_idle(void)
     int blinks = 0, in_blink = 0, frames_in = 0, maxf = 0;
     uint32_t last_start = 0, min_gap = 1u << 30, max_gap = 0;
     float gmin = 0, gmax = 0;
-    for (uint32_t t = 0; t < 120000; t += 33) {
+    for (uint32_t t = 0; t < 120000; t += 33)
+    {
         face_frame_t f;
         face_engine_frame(&E, t, &f);
-        if (f.blink < 1.0f) {
+        if (f.blink < 1.0f)
+        {
             CHECK(f.blink == 0.05f);
-            if (!in_blink) {
+            if (!in_blink)
+            {
                 in_blink = 1, frames_in = 0;
                 blinks++;
-                if (last_start) {
+                if (last_start)
+                {
                     uint32_t gap = t - last_start;
                     if (gap < min_gap) min_gap = gap;
                     if (gap > max_gap) max_gap = gap;
@@ -85,7 +91,9 @@ static void test_idle(void)
             }
             frames_in++;
             if (frames_in > maxf) maxf = frames_in;
-        } else {
+        }
+        else
+        {
             in_blink = 0;
         }
         if (f.p[FP_GAZE_X] < gmin) gmin = f.p[FP_GAZE_X];
@@ -95,13 +103,14 @@ static void test_idle(void)
            maxf, gmin, gmax);
     CHECK(blinks >= 120000 / 5600 && blinks <= 120000 / 2500 + 1);
     CHECK(min_gap >= 2500 + 100 - 33 && max_gap <= 5500 + 140 + 66); /* gap is measured between 33 ms frames */
-    CHECK(maxf >= 4 && maxf <= 5);                                  /* 140 ms at 33 ms/frame */
+    CHECK(maxf >= 4 && maxf <= 5);                                   /* 140 ms at 33 ms/frame */
     CHECK(gmin < -0.5f && gmax > 0.5f && gmin >= -3.1f && gmax <= 3.1f);
 
     /* hold: no blinking, no drift, for a long time */
     face_engine_set(&E, 130000, FACE_EMO_NEUTRAL, 255, 0, 0, 0, FACE_FLAG_HOLD);
     int any = 0;
-    for (uint32_t t = 130000; t < 190000; t += 33) {
+    for (uint32_t t = 130000; t < 190000; t += 33)
+    {
         face_frame_t f;
         face_engine_frame(&E, t, &f);
         if (f.blink != 1.0f || f.p[FP_GAZE_X] != 0.0f || f.p[FP_GAZE_Y] != 0.0f) any++;
@@ -123,7 +132,8 @@ static void test_talking(void)
     face_engine_init(&E, 0, 7);
     face_engine_set(&E, 0, FACE_EMO_HAPPY, 255, 0, 0, 0, FACE_FLAG_TALKING | FACE_FLAG_HOLD);
     float lo = 9, hi = 0;
-    for (uint32_t t = 10; t < 5000; t += 7) {
+    for (uint32_t t = 10; t < 5000; t += 7)
+    {
         face_frame_t f;
         face_engine_frame(&E, t, &f);
         if (f.p[FP_MOUTH_OPEN] < lo) lo = f.p[FP_MOUTH_OPEN];

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
-"""Single source of truth for the Zang P4 board pins (defaults = Zang v0.0.1 schematic).
+"""Single source of truth for the P4 board pins. Two boards share one firmware:
 
-Edit PINS below, then run:   python3 firmware/tools/gen_board_pins.py
+  zang   Zang v0.0.1 (humanoid main board, `Zang v0.0.1 Schmeatics.pdf`), the defaults
+  quad   Quad Robot Front v0.0.1 (stacked front board, `Quad Robot Front v0.0.1.pdf`), CONFIG_ZANG_BOARD_QUAD_FRONT
+
+Edit PINS (and QUAD for the quad board's differences) below, then run:   python3 firmware/tools/gen_board_pins.py
 It regenerates (never edit these by hand):
-  zang_p4/components/board/Kconfig.pins          menuconfig entries, default -1 (= unassigned)
+  zang_p4/components/board/Kconfig.pins          menuconfig entries (defaults per board, -1 = unassigned)
   zang_p4/components/board/include/board_pins.h  BOARD_PIN_* macros
   zang_p4/components/board/board_pin_table.c     table used by the boot-time pin report / validation
   docs/PINOUT.md                                 the table between the GENERATED markers
@@ -16,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 FW = os.path.dirname(HERE)
 BOARD = os.path.join(FW, "zang_p4", "components", "board")
 
-# (group, NAME, default GPIO from the v0.0.1 schematic, schematic net, description)
+# (group, NAME, default GPIO from the Zang v0.0.1 schematic, schematic net, description)
 # Defaults come from docs/HARDWARE_REVIEW.md (Zang v0.0.1 Schmeatics.pdf). -1 = not wired on this board.
 REWORK = "v0.0.1 REWORK WIRE: "
 PINS = [
@@ -24,6 +27,14 @@ PINS = [
     ("servo",   "SERVO_RX",     48, "SS_N (rework)", REWORK + "SS_N -> GPIO48, UART RX"),
     ("servo",   "SERVO_DIR",    -1, "-",        "Half-duplex buffer direction (UART RTS). -1 = single wire with echo (v0.0.1)"),
     ("servo",   "SERVO_PWR_EN", -1, "-",        "Servo power switch. -1 = none (v0.0.1: servos on the raw 2S pack through PTCs)"),
+    ("pwm",     "PWM_1",        -1, "-",        "Hobby-servo PWM output 1 (stack header JP1): only on the Quad front board"),
+    ("pwm",     "PWM_2",        -1, "-",        "PWM output 2 (JP1)"),
+    ("pwm",     "PWM_3",        -1, "-",        "PWM output 3 (JP1)"),
+    ("pwm",     "PWM_4",        -1, "-",        "PWM output 4 (JP1)"),
+    ("pwm",     "PWM_5",        -1, "-",        "PWM output 5 (JP1)"),
+    ("pwm",     "PWM_6",        -1, "-",        "PWM output 6 (JP1)"),
+    ("pwm",     "PWM_7",        -1, "-",        "PWM output 7 (JP1)"),
+    ("pwm",     "PWM_8",        -1, "-",        "PWM output 8 (JP1)"),
     ("display", "LCD_MOSI",     19, "LCD_SDA",  "TFT SPI data"),
     ("display", "LCD_SCLK",     20, "LCD_SCLK", "TFT SPI clock"),
     ("display", "LCD_CS",       21, "LCD_CS",   "TFT chip select (VERIFY it reaches FPC pin 8)"),
@@ -72,19 +83,66 @@ PINS = [
     ("power",   "VBAT_ADC",     52, "BATT%",    "Battery divider 20k/10k (x3) on ADC2_CH3"),
 ]
 
-# Pins the board uses for things firmware does not configure.
+# Quad Robot Front v0.0.1 (docs/QUAD_FRONT.md): NAME -> (GPIO, net, description). Only the differences from PINS.
+Q_PWM = "Stack header JP1 to the base board's servo driver. Driven low (no pulses) until a driver owns it"
+QUAD = {
+    "SERVO_TX":  (-1, "-", "Not wired on the Quad front: GPIO47 is PWM_1 here, so a serial bus on it would drive a servo line"),
+    "SERVO_RX":  (-1, "-", "Not wired on the Quad front: GPIO48 is PWM_2 here"),
+    "PWM_1":     (47, "PWM_1", Q_PWM + " (JP1 pin 2)"),
+    "PWM_2":     (48, "PWM_2", Q_PWM + " (JP1 pin 3)"),
+    "PWM_3":     (51, "PWM_3", "Serial servo bus: arms only (IDs 10..15), half-duplex UART on JP1 pin 4"),
+    "PWM_4":     (4,  "PWM_4", Q_PWM + " (JP1 pin 5); GPIO4 is the pad-JTAG MTMS pin, unused (USB-JTAG is the debug port)"),
+    "PWM_5":     (3,  "PWM_5", Q_PWM + " (JP1 pin 6); pad-JTAG MTDI pin, unused"),
+    "PWM_6":     (2,  "PWM_6", Q_PWM + " (JP1 pin 7); pad-JTAG MTCK pin, unused"),
+    "PWM_7":     (1,  "PWM_7", "Serial servo bus: waist, pelvis and legs (IDs 1..9), half-duplex UART on JP1 pin 8; 32 kHz XTAL pad, no crystal fitted"),
+    "PWM_8":     (0,  "PWM_8", Q_PWM + " (JP1 pin 9); 32 kHz XTAL pad, no crystal fitted"),
+    "LCD_CS":    (21, "LCD_CS", "TFT chip select (FPC pin 8; R13 10k pulls it to GND at reset)"),
+    "LCD_RST":   (-1, "-", "TFT reset (FPC pin 11) has R21 2.2k to 3V3 and no GPIO: firmware sends SWRESET"),
+    "CAM_HREF":  (15, "CAM_DE_IO", "DVP HREF / data enable, active high"),
+    "CAM_PWDN":  (-1, "-", "Sensor power-down (connector pin 17) has no net and floats; unused (OV2640 has an internal pull-down)"),
+    "I2C_SCL":   (17, "I2C_SCK_CAM", "I2C clock (camera SCCB). 4.7k pull-up"),
+    "I2C_SDA":   (18, "I2C_SDA_CAM", "I2C data. 4.7k pull-up"),
+    "I2S_DOUT":  (30, "I2S_SDO_SPK", "I2S data to the NS4168 class-D amp (amp runs on +5V)"),
+    "I2S_BCLK":  (31, "I2S_SCK_SPK", "I2S bit clock"),
+    "I2S_WS":    (33, "I2S_WS_SPK", "I2S word select (LRCK)"),
+    "AMP_EN":    (-1, "-", "Amp enable: NS4168 CTRL (pin 1) is tied to +5V, always on"),
+    "PDM_CLK":   (45, "I2S_SCK_MIC", "PDM microphone clock (two mics, L/R strapped VDD and GND)"),
+    "PDM_DATA":  (46, "I2S_SDI_MIC", "PDM microphone data"),
+    "SD_CLK":    (42, "SD_HOST_CLK", "SD clock (slot 1 via GPIO matrix: board is NOT on slot-0 IOMUX pins)"),
+    "SD_CMD":    (41, "SD_HOST_CMD", "SD command"),
+    "SD_D0":     (43, "SD_HOST_D0", "SD data 0"),
+    "SD_D1":     (44, "SD_HOST_D1", "SD data 1"),
+    "SD_D2":     (39, "SD_HOST_D2", "SD data 2"),
+    "SD_D3":     (40, "SD_HOST_D3", "SD data 3"),
+    "STATUS_LED": (-1, "-", "Status LED: none (LED1 is a power LED, 10k to 3V3, always on)"),
+    "VBAT_ADC":  (52, "BATT% (JP1 pin 10)", "Battery sense comes from the base board; its divider is unknown (CONFIG_ZANG_VBAT_DIVIDER_X1000)"),
+}
+
+# Pins the boards use for things firmware does not configure (the same on both).
 SYSTEM_PINS = {24: "USB D- (USB-Serial-JTAG)", 25: "USB D+", 35: "BOOT_P4 strap (10k up + button)",
                36: "strap, 10k pull-up R24"}
 
 
+def quad(row):
+    """(gpio, net, description) of a PINS row on the Quad front board."""
+    _g, n, d, net, desc = row
+    return QUAD.get(n, (d, net, desc))
+
+
 def _validate():
-    seen = {}
-    for _, n, d, _, _ in PINS:
-        if d < 0:
-            continue
-        if d in seen or d in SYSTEM_PINS:
-            raise SystemExit(f"default GPIO{d} used twice ({n} and {seen.get(d, SYSTEM_PINS.get(d))})")
-        seen[d] = n
+    names = {r[1] for r in PINS}
+    unknown = set(QUAD) - names
+    if unknown:
+        raise SystemExit(f"QUAD overrides unknown pins: {sorted(unknown)}")
+    for board, get in (("zang", lambda r: r[2]), ("quad", lambda r: quad(r)[0])):
+        seen = {}
+        for r in PINS:
+            d = get(r)
+            if d < 0:
+                continue
+            if d in seen or d in SYSTEM_PINS:
+                raise SystemExit(f"[{board}] default GPIO{d} used twice ({r[1]} and {seen.get(d, SYSTEM_PINS.get(d))})")
+            seen[d] = r[1]
 
 
 HEADER = "/* GENERATED by firmware/tools/gen_board_pins.py - do not edit. */\n"
@@ -93,15 +151,18 @@ HEADER = "/* GENERATED by firmware/tools/gen_board_pins.py - do not edit. */\n"
 def kconfig():
     out = ["# GENERATED by firmware/tools/gen_board_pins.py - do not edit. Sourced by Kconfig.\n"]
     group = None
-    for g, n, dflt, net, d in PINS:
+    for row in PINS:
+        g, n, dflt, net, d = row
+        qg, qnet, qd = quad(row)
         if g != group:
             if group is not None:
                 out.append("endmenu\n")
             out.append(f'menu "{g.capitalize()} pins"\n')
             group = g
-        out.append(f"config ZANG_PIN_{n}\n    int \"{n} (net {net})\"\n    range -1 54\n    default {dflt}\n"
-                   f"    help\n        {d}. Schematic v0.0.1 default: {dflt}. -1 = not assigned: the driver that\n"
-                   f"        needs it is skipped at boot.\n\n")
+        qline = f"    default {qg} if ZANG_BOARD_QUAD_FRONT\n" if qg != dflt else ""
+        out.append(f"config ZANG_PIN_{n}\n    int \"{n} (net {net})\"\n    range -1 54\n{qline}    default {dflt}\n"
+                   f"    help\n        {d}. Zang v0.0.1 default: {dflt}, Quad front default: {qg}.\n"
+                   f"        -1 = not assigned: the driver that needs it is skipped at boot.\n\n")
     out.append("endmenu\n")
     return "".join(out)
 
@@ -123,15 +184,12 @@ def table():
     return "".join(lines)
 
 
-def pinout_table():
-    rows = ["| Group | Kconfig `CONFIG_ZANG_PIN_…` | Schematic net | GPIO (default) | Notes |", "|---|---|---|---|---|"]
-    for g, n, dflt, net, d in PINS:
-        gp = f"**{dflt}**" if dflt >= 0 else "—"
-        rows.append(f"| {g} | `{n}` | {net} | {gp} | {d} |")
-    used = {d for _, _, d, _, _ in PINS if d >= 0} | SYSTEM_PINS.keys()
-    free = [g for g in range(55) if g not in used]
+def free_list(gpios, board):
+    used = set(gpios) | SYSTEM_PINS.keys()
     notes = []
-    for g in free:
+    for g in range(55):
+        if g in used:
+            continue
         if g in (34, 37, 38):
             notes.append(f"{g} (strap: leave free)")
         elif g in (0, 1):
@@ -140,11 +198,26 @@ def pinout_table():
             notes.append(f"{g} (pad JTAG)")
         else:
             notes.append(str(g))
+    return ", ".join(notes)
+
+
+def pinout_table():
+    rows = ["| Group | Kconfig `CONFIG_ZANG_PIN_…` | Zang v0.0.1 net | Zang | Quad front net | Quad | Notes (Zang v0.0.1; Quad differences in docs/QUAD_FRONT.md) |",
+            "|---|---|---|---|---|---|---|"]
+    for row in PINS:
+        g, n, dflt, net, d = row
+        qg, qnet, qd = quad(row)
+        z = f"**{dflt}**" if dflt >= 0 else "—"
+        q = f"**{qg}**" if qg >= 0 else "—"
+        diff = "" if (qg, qnet, qd) == (dflt, net, d) else f" **Quad:** {qd}."
+        rows.append(f"| {g} | `{n}` | {net} | {z} | {qnet} | {q} | {d}.{diff} |")
     rows.append("")
-    rows.append("Fixed by the board (not configurable): " +
+    rows.append("Fixed by both boards (not configurable): " +
                 ", ".join(f"GPIO{g} = {what}" for g, what in sorted(SYSTEM_PINS.items())) + ".")
     rows.append("")
-    rows.append("**Free GPIOs on v0.0.1:** " + ", ".join(notes) + ".")
+    rows.append("**Free GPIOs on Zang v0.0.1:** " + free_list([r[2] for r in PINS if r[2] >= 0], "zang") + ".")
+    rows.append("")
+    rows.append("**Free GPIOs on the Quad front:** " + free_list([quad(r)[0] for r in PINS if quad(r)[0] >= 0], "quad") + ".")
     return "\n".join(rows) + "\n"
 
 

@@ -63,3 +63,49 @@ def face_track(events, vad=(0.6, 0.5, 0.5), duration=None, final=True):
     if final and duration:
         out.append(_key(max(duration - 0.4, out[-1]["t"] + 0.1), "neutral", 1.0, 500))
     return out
+
+
+# ---- gaze: the eyes follow the body (ZLink GAZE_TRACK) -------------------------------------------------------------
+# eye offsets in panel px (+x = viewer's right = robot's LEFT, +y = down) for gestures that look somewhere
+GAZE_FOR = {"up": (0, -16), "sun": (0, -16), "fly": (0, -14), "rain": (0, -12), "down": (0, 12), "sleep": (0, 10),
+            "think": (-12, -14), "listen": (10, -4), "shy": (14, 10), "sad": (0, 8), "proud": (0, -6)}
+POINTING = {"point", "there", "come", "away"}
+GAZE_PX_PER_DEG = 1.3      # waist gaze (anatomical deg, +left) -> eye px
+GAZE_HOLD = 1.2
+
+
+def gaze_track(t, anat, events, fps=50):
+    """Motion -> [{"t", "x", "y", "blink"}]: eyes follow the waist turn, look where a pointing arm points, up/down for
+    up/down gestures, and blink at phrase ends. Keys only where the gaze changes by >= 2 px."""
+    import numpy as np
+    from ..robot import ANAT
+    t = np.asarray(t, float)
+    gx = np.clip(np.asarray(anat, float)[:, ANAT.index("gaze")] * GAZE_PX_PER_DEG, -22, 22)
+    gy = np.zeros_like(gx)
+    for e in events:
+        if e.get("type") != "semantic":
+            continue
+        g = e.get("gesture")
+        if g in POINTING:
+            arms = e.get("arms") or "r"
+            dx = 18 if arms == "l" else -18 if arms == "r" else 0   # left arm = robot's left = viewer's right
+            target = (dx, -2)
+        elif g in GAZE_FOR:
+            target = GAZE_FOR[g]
+        else:
+            continue
+        sel = (t >= e["t"] - 0.3) & (t <= e["t"] + GAZE_HOLD)
+        gx[sel], gy[sel] = target
+    keys, last = [], None
+    for k in range(0, len(t), max(1, fps // 10)):          # 10 Hz is plenty for eyes
+        cur = (round(float(gx[k])), round(float(gy[k])))
+        if last is None or abs(cur[0] - last[0]) >= 2 or abs(cur[1] - last[1]) >= 2:
+            keys.append({"t": round(float(t[k]), 3), "x": cur[0], "y": cur[1], "blink": 0})
+            last = cur
+    for e in events:                                        # blink at the end of each phrase, keeping the gaze of that moment
+        if e.get("type") == "phrase":
+            tb = float(e["t1"]) + 0.05
+            k = min(int(np.searchsorted(t, tb)), len(t) - 1)
+            keys.append({"t": round(tb, 3), "x": round(float(gx[k])), "y": round(float(gy[k])), "blink": 1})
+    keys.sort(key=lambda k: k["t"])
+    return keys

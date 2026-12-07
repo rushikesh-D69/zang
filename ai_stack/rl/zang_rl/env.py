@@ -1,4 +1,4 @@
-"""rsl_rl VecEnv for Zang (ZangStand / ZangStandIMU / ZangJoystick): many worlds on the CPU via mujoco.rollout.
+"""rsl_rl VecEnv for Zang (ZangStand / ZangStandIMU / ZangJoystick / ZangTrack / ZangWalkRef): many worlds on the CPU via mujoco.rollout.
 
 The task itself (randomisation, command path, observations, rewards, pushes) lives in core.py and is shared with
 the Gymnasium env (gym_env.py). This file only does the batching: each world owns its MjModel copy (per-world
@@ -39,6 +39,7 @@ class ZangEnv(VecEnv):
         self.episode_length_buf = torch.zeros(B, dtype=torch.long)
 
         self.base = core.capture_base(m0)
+        self.delta = core.load_delta(cfg)               # ASAP delta-action model or None
         self.models = [copy.copy(m0) for _ in range(B)]
         nthread = cfg.nthread or os.cpu_count() or 1
         self.datas = [mujoco.MjData(m0) for _ in range(nthread)]
@@ -87,8 +88,10 @@ class ZangEnv(VecEnv):
     def step(self, actions: torch.Tensor):
         cfg, zm = self.cfg, self.zm
         a = np.clip(actions.detach().cpu().numpy().astype(np.float64), -10.0, 10.0)
-        self.prev_action, self.last_action = self.last_action, a
-        prof = core.servo_profile(np, self.target_prev, core.action_to_target(np, zm, cfg, a), self.lat_sub,
+        self.prev_action, self.last_action = self.last_action, a             # the policy's own output (what it observes next)
+        a_used = a if self.delta is None else np.clip(
+            core.apply_delta(np, self.delta, self._obs["policy"].numpy(), a), -10.0, 10.0)
+        prof = core.servo_profile(np, self.target_prev, core.action_to_target(np, zm, cfg, a_used), self.lat_sub,
                                   self.nsub, self.dt, cfg.servo)
         self.target_prev = prof[:, -1].copy()
         self.ctrl[:, :, zm.act_ids] = prof + self.calib[:, None, :]
@@ -101,7 +104,7 @@ class ZangEnv(VecEnv):
 
         self.episode_length_buf += 1
         self.phase = core.advance_phase(np, cfg, self.phase)
-        if cfg.task == "joystick":
+        if core.uses_commands(cfg):
             self.cmd_timer -= cfg.ctrl_dt
             ids = np.flatnonzero(self.cmd_timer <= 0)
             if len(ids):
@@ -146,19 +149,23 @@ class ZangEnv(VecEnv):
     # ======================================================================================================= reset
     def reset_idx(self, ids: np.ndarray):
         cfg = self.cfg
-        for i in ids:
+        n = len(ids)
+        # phase and command first: the tracking task starts every world in the reference pose at its phase
+        self.phase[ids] = self.rng.uniform(0, 2 * np.pi, n)
+        if core.uses_commands(cfg):
+            self.command[ids], self.cmd_timer[ids] = core.commands_from_uniforms(np, cfg, self.rng.uniform(size=(n, 5)))
+        q_ref = core.ref_init_q(np, self.zm, cfg, self.command[ids], self.phase[ids])
+        for j, i in enumerate(ids):
             i = int(i)
             self.calib[i], self.lat_sub[i], self.dr_summary[i] = core.reset_world_numpy(
-                self.models[i], self.scratch, self.base, self.zm, cfg, self.rng)
+                self.models[i], self.scratch, self.base, self.zm, cfg, self.rng, None if q_ref is None else q_ref[j])
             st = np.empty(self.nstate)
             mujoco.mj_getState(self.models[i], self.scratch, st, self.state_spec)
             self.state[i] = st
             self.sens[i] = self.scratch.sensordata
-        n = len(ids)
         self.episode_length_buf[torch.as_tensor(ids)] = 0
         self.last_action[ids] = 0
         self.prev_action[ids] = 0
-        self.phase[ids] = self.rng.uniform(0, 2 * np.pi, n)
         self.push_timer[ids] = self.rng.uniform(*cfg.push.interval_s, n)
         self.gyro_bias[ids], self.imu_R[ids], self.qdelay_sub[ids] = core.sensor_episode_from_uniforms(
             np, cfg, self.rng.uniform(size=(n, 7)), self.nsub, self.dt)
@@ -166,5 +173,3 @@ class ZangEnv(VecEnv):
         self.q_read_prev[ids] = q_true - self.calib[ids]
         self.q_hist[ids] = q_true[:, None, :]
         self.target_prev[ids] = q_true
-        if cfg.task == "joystick":
-            self.command[ids], self.cmd_timer[ids] = core.commands_from_uniforms(np, cfg, self.rng.uniform(size=(n, 5)))

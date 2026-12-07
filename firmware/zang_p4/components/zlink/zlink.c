@@ -803,5 +803,23 @@ zlink_status_t zlink_unpack_display_mode_msg(const uint8_t *p, uint16_t len, zli
     m->mode = r_u8(&r);
     m->image_id = r_u16(&r);
     zlink_status_t st = r_done(&r);
-    return (st == ZLINK_OK && m->mode > ZLINK_DISPLAY_STATUS) ? ZLINK_ERR_VALUE : st;
+    return (st == ZLINK_OK && m->mode > ZLINK_DISPLAY_COCKPIT) ? ZLINK_ERR_VALUE : st;
+}
+
+zlink_status_t zlink_pack_demo(const zlink_demo_t *m, uint8_t *p, size_t cap, uint16_t *len)
+{
+    PACK_BEGIN(cap);
+    w_u8(&w, m->op);
+    w_u8(&w, m->a);
+    w_u8(&w, m->b);
+    return w_done(&w, len);
+}
+zlink_status_t zlink_unpack_demo(const uint8_t *p, uint16_t len, zlink_demo_t *m)
+{
+    UNPACK_BEGIN();
+    m->op = r_u8(&r);
+    m->a = r_u8(&r);
+    m->b = r_u8(&r);
+    zlink_status_t st = r_done(&r);
+    return (st == ZLINK_OK && m->op > ZLINK_DEMO_SHOW) ? ZLINK_ERR_VALUE : st;
 }

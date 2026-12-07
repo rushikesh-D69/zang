@@ -1,0 +1,78 @@
+menu "Zang demo build"
+    config ZANG_DEMO
+        bool "Demo build: SD show (whole-body movements + voice, looped), cockpit display (make demo)"
+        default n
+        help
+            Set by sdkconfig.demo (firmware/Makefile demo targets, build dir build_demo). Boots into the cockpit
+            display (mode 5) and accepts ZLink DEMO messages. Routines, styles and lines: ai_stack/config/demo.json.
+    if ZANG_DEMO
+        config ZANG_DEMO_STYLE
+            int "Cockpit style at first boot (0..9; the last style chosen from the studio is kept in NVS)"
+            range 0 255
+            default 0
+        config ZANG_DEMO_VOICE_DIR
+            string "Folder of the voice lines (<line>.wav, 16 kHz mono PCM16)"
+            default "/sdcard/zang/demo"
+        config ZANG_DEMO_SHOW_DIR
+            string "Folder of the show (show.txt + NN_name.zact / .wav, made by ai_stack/tools/gen_show.py)"
+            default "/sdcard/zang/show"
+        config ZANG_DEMO_SHOW_GAP_MS
+            int "Pause between two show movements (ms)"
+            range 0 10000
+            default 700
+        config ZANG_DEMO_SHOW_EASE_MS
+            int "Slow ease home between two show movements (ms)"
+            range 200 10000
+            default 2500
+            help
+                After each movement the robot eases to the home pose over this time (the move starts and ends
+                gently), then waits CONFIG_ZANG_DEMO_SHOW_GAP_MS before the next movement.
+        config ZANG_DEMO_SHOW_STYLE
+            string "Cockpit style shown during the show (demo.json style name; its arms follow the robot)"
+            default "anime"
+        config ZANG_DEMO_BOOT_GREETING
+            bool "Say the 'hello' line at boot"
+            default n
+        config ZANG_DEMO_BOOT_CENTER
+            bool "At power-up: torque on, then move every servo slowly to the middle of its window (CAUTION: moves)"
+            default n
+            help
+                The middle of each demo.json calibration window (a wide crouch: the robot cannot stand in it, keep it
+                on a stand). Refused, and nothing moves, if a servo does not answer.
+        config ZANG_DEMO_BOOT_CENTER_DELAY_MS
+            int "Delay before the boot centering (ms): time to step back"
+            depends on ZANG_DEMO_BOOT_CENTER
+            range 0 60000
+            default 3000
+        config ZANG_DEMO_BOOT_CENTER_MS
+            int "Duration of the move to the middle (ms)"
+            depends on ZANG_DEMO_BOOT_CENTER
+            range 500 20000
+            default 5000
+        config ZANG_DEMO_AUTOSTART
+            bool "Torque on and start a routine at power-up, without a host (CAUTION: the robot moves by itself)"
+            default n
+        config ZANG_DEMO_AUTOSTART_VIRTUAL
+            bool "Without a servo bus (virtual servos: nothing can move), start the show (or the routine below) at power-up"
+            default y
+            help
+                The pilot on the display follows the commanded pose, so a boot-time standby routine shows the display
+                (and the voice) without a host. Studio commands take over at once. No effect when servos are present.
+        config ZANG_DEMO_AUTOSTART_DELAY_MS
+            int "Delay before the autostart (ms): time to step back from the robot"
+            range 0 60000
+            default 3000
+            depends on ZANG_DEMO_AUTOSTART || ZANG_DEMO_AUTOSTART_VIRTUAL
+        config ZANG_DEMO_PLAYLIST
+            bool "Autostart plays the starting sequence (sync_up), then every routine in a loop (no SD show)"
+            default y
+            depends on ZANG_DEMO_AUTOSTART || ZANG_DEMO_AUTOSTART_VIRTUAL
+            help
+                sync_up, then greet, scan, brace, combat, groove, stand_down, standby, forever. With a show on the SD
+                card the show wins. Studio PLAY / STOP / SHOW or any host motion ends the playlist.
+        config ZANG_DEMO_AUTOSTART_ROUTINE
+            int "Routine started at power-up (index in demo.json; 0 = standby loop)"
+            depends on ZANG_DEMO_AUTOSTART || ZANG_DEMO_AUTOSTART_VIRTUAL
+            default 0
+    endif
+endmenu

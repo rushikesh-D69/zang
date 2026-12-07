@@ -1,4 +1,4 @@
-"""Gymnasium front end: ZangStand-v0 / ZangWalk-v0 as a `gymnasium.envs.mujoco.MujocoEnv` subclass.
+"""Gymnasium front end: ZangStand-v0 / ZangWalk-v0 / ZangTrack-v0 / ZangWalkRef-v0 as a `gymnasium.envs.mujoco.MujocoEnv` subclass.
 
 Same task as the rsl_rl env (zang_rl/env.py): both call zang_rl/core.py for domain randomisation, the servo
 command path (latency, DS ramp, speed cap, zero error), the IMU-free observation, rewards, terminations,
@@ -44,6 +44,8 @@ class ZangGymEnv(MujocoEnv):
                            width=width, height=height,
                            default_camera_config={"trackbodyid": 1, "distance": 0.9, "elevation": -15.0})
         self.base = core.capture_base(self.model)
+        self.delta = core.load_delta(self.cfg)           # ASAP delta-action model or None
+        self._obs_last = np.zeros(obs_space.shape, np.float32)
         self.scratch = mujoco.MjData(self.model)
         self.q_sl = core.q_sensor_slice(self.zm, "q")
         nj = self.zm.nj
@@ -74,29 +76,32 @@ class ZangGymEnv(MujocoEnv):
 
     def reset_model(self):
         cfg, zm, rng = self.cfg, self.zm, self.np_random
+        self.phase[0] = rng.uniform(0, 2 * np.pi)
+        if core.uses_commands(cfg):
+            self.command, self.cmd_timer = core.commands_from_uniforms(np, cfg, rng.uniform(size=(1, 5)))
+        else:
+            self.command[:] = 0
+        q_ref = core.ref_init_q(np, zm, cfg, self.command, self.phase)
         self.calib[0], self.lat_sub[0], self.dr_summary[0] = core.reset_world_numpy(
-            self.model, self.data, self.base, zm, cfg, rng)
+            self.model, self.data, self.base, zm, cfg, rng, None if q_ref is None else q_ref[0])
         q_true = self.data.sensordata[self.q_sl].copy()
         self.q_hist[:] = q_true
         self.q_read_prev[0] = q_true - self.calib[0]
         self.target_prev[0] = q_true
         self.last_action[:] = 0
         self.prev_action[:] = 0
-        self.phase[0] = rng.uniform(0, 2 * np.pi)
         self.push_timer[0] = rng.uniform(*cfg.push.interval_s)
         self.gyro_bias, self.imu_R, self.qdelay_sub = core.sensor_episode_from_uniforms(
             np, cfg, rng.uniform(size=(1, 7)), self.nsub, self.model.opt.timestep)
-        if cfg.task == "joystick":
-            self.command, self.cmd_timer = core.commands_from_uniforms(np, cfg, rng.uniform(size=(1, 5)))
-        else:
-            self.command[:] = 0
         return self._observe()
 
     def step(self, action):
         cfg, zm, m, d = self.cfg, self.zm, self.model, self.data
         a = np.clip(np.asarray(action, np.float64).reshape(1, -1), -1, 1) * cfg.gym_action_gain
-        self.prev_action, self.last_action = self.last_action, a
-        prof = core.servo_profile(np, self.target_prev, core.action_to_target(np, zm, cfg, a), self.lat_sub,
+        self.prev_action, self.last_action = self.last_action, a             # the policy's own output
+        a_used = a if self.delta is None else np.clip(
+            core.apply_delta(np, self.delta, self._obs_last[None], a), -10.0, 10.0)
+        prof = core.servo_profile(np, self.target_prev, core.action_to_target(np, zm, cfg, a_used), self.lat_sub,
                                   self.nsub, m.opt.timestep, cfg.servo)[0]
         q_sub = np.empty((self.nsub, zm.nj))
         for k in range(self.nsub):
@@ -107,7 +112,7 @@ class ZangGymEnv(MujocoEnv):
         self.q_hist = np.concatenate([self.q_hist[:, self.nsub:], q_sub[None]], 1)
 
         self.phase = core.advance_phase(np, cfg, self.phase)
-        if cfg.task == "joystick":
+        if core.uses_commands(cfg):
             self.cmd_timer -= cfg.ctrl_dt
             if self.cmd_timer[0] <= 0:
                 self.command, self.cmd_timer = core.commands_from_uniforms(np, cfg, self.np_random.uniform(size=(1, 5)))
@@ -131,4 +136,5 @@ class ZangGymEnv(MujocoEnv):
             np, self.zm, self.cfg, self.data.sensordata[None], self.q_hist, self.qdelay_sub, self.calib,
             self.q_read_prev, self.imu_R, self.gyro_bias, self.last_action, self.command, self.phase, self.dr_summary,
             core.normals_numpy(self.np_random, 1, self.zm.nj))
+        self._obs_last = actor[0]
         return actor[0]

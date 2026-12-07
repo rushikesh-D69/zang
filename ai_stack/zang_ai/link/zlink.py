@@ -1,4 +1,4 @@
-"""ZLink v1.1 codec (Python side). Spec: firmware/docs/ZLINK.md. The C side is firmware/zang_p4/components/zlink.
+"""ZLink v1.1 (+ v1.2, v1.3) codec (Python side). Spec: firmware/docs/ZLINK.md. The C side is firmware/zang_p4/components/zlink.
 
 Both sides are held together by golden vectors (tools/gen_zlink_vectors.py -> firmware test). Change the spec,
 then both codecs, then regenerate the vectors; never one side alone.
@@ -20,12 +20,21 @@ JOINT_TARGETS, TRAJ_CHUNK, STREAM_START, STREAM_END = 0x10, 0x11, 0x12, 0x13
 AUDIO_CHUNK, MIC_CHUNK, CAMERA_FRAME = 0x20, 0x21, 0x22
 STATE, CMD, ACK, CALIB_REPORT, LOG, EVENT = 0x30, 0x40, 0x41, 0x42, 0x50, 0x60
 FACE_SET, FACE_PARAMS, FACE_TRACK, DISPLAY_IMAGE, DISPLAY_TEXT, DISPLAY_MODE = 0x70, 0x71, 0x72, 0x73, 0x74, 0x75
+GAZE_TRACK, SYS_EVENT = 0x76, 0x77                     # v1.2
+DEMO = 0x78                                            # v1.3: demo build
 
 (CMD_HOLD, CMD_ESTOP, CMD_TORQUE_ON, CMD_GO_HOME, CMD_PLAY_FILE, CMD_SET_RATE, CMD_CALIB_SET, CMD_CALIB_SAVE,
  CMD_CALIB_GET, CMD_MIC_STREAM, CMD_CAMERA_STREAM, CMD_SET_VOLUME, CMD_SET_BRIGHTNESS, CMD_SNAPSHOT) = range(14)
 EV_STATE_CHANGED, EV_STREAM_DONE, EV_FILE_DONE, EV_WATCHDOG, EV_SERVO_FAULT, EV_ESTOP, EV_TARGET_DONE = range(1, 8)
-EV_BUTTON, EV_LOW_BATTERY, EV_WAKE_WORD, EV_FACE_SEEN, EV_IMAGE_DONE = range(0x10, 0x15)
-DISPLAY_FACE, DISPLAY_IMG, DISPLAY_TXT, DISPLAY_CAMERA, DISPLAY_STATUS = range(5)
+EV_BUTTON, EV_LOW_BATTERY, EV_WAKE_WORD, EV_FACE_SEEN, EV_IMAGE_DONE, EV_SYS_EVENT, EV_DEMO = range(0x10, 0x17)
+DISPLAY_FACE, DISPLAY_IMG, DISPLAY_TXT, DISPLAY_CAMERA, DISPLAY_STATUS, DISPLAY_COCKPIT = range(6)
+COCKPIT_KEEP_STYLE = 0xFFFF
+DEMO_STOP, DEMO_PLAY, DEMO_STYLE, DEMO_SAY, DEMO_GAIN, DEMO_SHOW = range(6)   # v1.3 DEMO.op (+ SHOW v1.4)
+DEMO_MUTE = 1                                                        # PLAY flags bit0
+DEMO_ONCE = 2                                                        # SHOW flags bit1 (v1.4)
+DEMO_SHOW_FIRST = 0xFF
+DEMO_EV_STARTED, DEMO_EV_DONE, DEMO_EV_STOPPED, DEMO_EV_LINE, DEMO_EV_STYLE, DEMO_EV_SHOW = range(6)
+FW_DEMO = 0x4000         # HELLO_ACK fw_ver bit 14: demo build (v1.3)
 IMG_RGB565, IMG_JPEG = 0, 1
 FW_V11 = 0x8000          # HELLO_ACK fw_ver bit: v1.1 messages supported
 IMAGE_CHUNK = 1360
@@ -288,3 +297,25 @@ class FrameAssembler:
 def calib_report_parse(payload):
     return [dict(zip(("zero_ticks", "sign", "ticks_per_rev"), struct.unpack_from("<hbH", payload, 5 * i)))
             for i in range(len(payload) // 5)]
+
+
+# ---- v1.2: gaze track, system events -------------------------------------------------------------------------------
+def gaze_track(stream_id, keys):
+    """keys: [(t_ms, gaze_x_px, gaze_y_px, blink)]; at most 100 per message."""
+    if len(keys) > 100:
+        raise ZLinkError("gaze track: split into <= 100 keys per message")
+    return struct.pack("<IB", stream_id, len(keys)) + b"".join(
+        struct.pack("<IbbB", int(t), int(np.clip(gx, -128, 127)), int(np.clip(gy, -128, 127)), int(bool(b)))
+        for t, gx, gy, b in keys)
+
+
+def sys_event(event_id, silent=False, then_face=True):
+    return struct.pack("<BB", event_id, (silent << 0) | (then_face << 1))
+
+
+def demo(op, a=0, b=0):
+    """v1.3 DEMO: op DEMO_STOP | DEMO_PLAY (a routine, b flags) | DEMO_STYLE (a style) | DEMO_SAY (a line) | DEMO_GAIN (a %)
+    | DEMO_SHOW (v1.4: a first show item or DEMO_SHOW_FIRST, b flags DEMO_ONCE)."""
+    if not 0 <= op <= DEMO_SHOW:
+        raise ZLinkError(f"demo: bad op {op}")
+    return struct.pack("<BBB", op, a, b)

@@ -6,7 +6,8 @@
 uint8_t ds_checksum(const uint8_t *pkt, size_t len)
 {
     unsigned sum = 0;
-    for (size_t i = 2; i + 1 < len; i++) sum += pkt[i];
+    for (size_t i = 2; i + 1 < len; i++)
+        sum += pkt[i];
     return (uint8_t)(~sum & 0xFF);
 }
 
@@ -54,8 +55,8 @@ int ds_build_torque(uint8_t *buf, size_t cap, uint8_t id, bool enable)
     return ds_build_write(buf, cap, id, DS_REG_TORQUE_ENABLE, &d, 1);
 }
 
-int ds_build_sync_write(uint8_t *buf, size_t cap, uint8_t reg, uint8_t n_bytes, const uint8_t *ids,
-                        const uint8_t *data, size_t n)
+int ds_build_sync_write(uint8_t *buf, size_t cap, uint8_t reg, uint8_t n_bytes, const uint8_t *ids, const uint8_t *data,
+                        size_t n)
 {
     if (!ids || !data || n == 0 || n_bytes == 0) return DS_ERR_ARG;
     size_t n_params = 2 + n * (1 + (size_t)n_bytes);
@@ -64,7 +65,8 @@ int ds_build_sync_write(uint8_t *buf, size_t cap, uint8_t reg, uint8_t n_bytes, 
     p[0] = reg;
     p[1] = n_bytes;
     size_t k = 2;
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < n; i++)
+    {
         p[k++] = ids[i];
         memcpy(&p[k], &data[i * n_bytes], n_bytes);
         k += n_bytes;
@@ -72,12 +74,12 @@ int ds_build_sync_write(uint8_t *buf, size_t cap, uint8_t reg, uint8_t n_bytes, 
     return ds_build(buf, cap, DS_BROADCAST_ID, DS_INST_SYNC_WRITE, p, n_params);
 }
 
-int ds_build_sync_goal(uint8_t *buf, size_t cap, const uint8_t *ids, const uint16_t *pos, uint16_t time_ms,
-                       size_t n)
+int ds_build_sync_goal(uint8_t *buf, size_t cap, const uint8_t *ids, const uint16_t *pos, uint16_t time_ms, size_t n)
 {
     if (!pos || n == 0 || n > 32) return DS_ERR_ARG;
     uint8_t d[32 * 4];
-    for (size_t i = 0; i < n; i++) {
+    for (size_t i = 0; i < n; i++)
+    {
         ds_put_be16(&d[i * 4], pos[i]);
         ds_put_be16(&d[i * 4 + 2], time_ms);
     }
@@ -95,21 +97,25 @@ ds_status_t ds_find_reply(const uint8_t *buf, size_t len, size_t skip, uint8_t e
 {
     if (!buf || !out) return DS_ERR_ARG;
     ds_status_t last = DS_ERR_HEADER;
-    for (size_t i = skip; i + 1 < len; i++) {
+    for (size_t i = skip; i + 1 < len; i++)
+    {
         if (!ds_header_ok(&buf[i])) continue;
         if (i + 4 > len) return DS_ERR_SHORT;
         uint8_t id = buf[i + 2];
         uint8_t plen = buf[i + 3]; /* = n_params + 2 (error byte + checksum) */
-        if (plen < 2) {
+        if (plen < 2)
+        {
             last = DS_ERR_LENGTH;
             continue;
         }
         size_t total = 4 + (size_t)plen;
-        if (i + total > len) {
+        if (i + total > len)
+        {
             last = DS_ERR_SHORT;
             continue; /* a later candidate may still be complete */
         }
-        if (ds_checksum(&buf[i], total) != buf[i + total - 1]) {
+        if (ds_checksum(&buf[i], total) != buf[i + total - 1])
+        {
             last = DS_ERR_CHECKSUM;
             continue;
         }

@@ -1,12 +1,15 @@
-# Zang firmware style (applies to our components only; managed_components are untouched).
+# Zang firmware style (docs/CODING_STYLE.md): Zing conventions, Allman braces, 4 spaces, 120 columns.
+# Applies to our components only; managed_components are never reformatted.
 BasedOnStyle: LLVM
 IndentWidth: 4
-ColumnLimit: 110
+ColumnLimit: 120
+BreakBeforeBraces: Allman
 AllowShortFunctionsOnASingleLine: Inline
 AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLambdasOnASingleLine: Inline
 AlignConsecutiveMacros: Consecutive
 AlignTrailingComments: true
-BreakBeforeBraces: Linux
 PointerAlignment: Right
+AccessModifierOffset: -4
 SortIncludes: false
 IncludeBlocks: Preserve

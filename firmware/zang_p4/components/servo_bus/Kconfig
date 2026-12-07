@@ -1,8 +1,14 @@
 menu "Zang servo bus"
     config ZANG_SERVO_UART_PORT
-        int "UART controller for the servo bus"
-        range 1 4
+        int "UART controller for the servo bus (hands / primary)"
+        range 0 4
         default 1
+    config ZANG_SERVO_LEGS_UART_PORT
+        int "UART controller for pelvis & legs servo bus (Quad front dual bus)"
+        range 0 4
+        default 3
+        help
+            On Quad Robot Front v0.0.1, waist, pelvis and legs servos (IDs 1..9) sit on PWM_7 (GPIO1); the arms (IDs 10..15) on PWM_3 (GPIO51).
     config ZANG_SERVO_BAUD
         int "Servo bus baud rate"
         default 115200
@@ -26,6 +32,9 @@ menu "Zang servo bus"
         default n
         help
             One 83-byte packet for all 15 servos instead of 15 x 11 bytes. Enable only after a bench test.
+    config ZANG_SERVO_DIAG
+        bool "Bench diagnostic at boot: raw RX bytes after a PING + ID scan on each bus (adds ~5 s to boot)"
+        default n
     config ZANG_SERVO_REPLY_TIMEOUT_MS
         int "Reply timeout (ms)"
         default 10

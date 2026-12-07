@@ -168,6 +168,8 @@ class Composer:
             if not any(pg == name and abs(pt - t) < 1.0 for pt, pg in placed):
                 extra.append({"type": "semantic", "t": t, "gesture": name})
         res["face"] = face_track(res["events"] + extra, ctx["vad"], float(res["t"][-1]), final)
+        from .face.expr import gaze_track
+        res["gaze"] = gaze_track(res["t"], res["anat"], res["events"])
         return res
 
     def _compose(self, ctx, params, physics, state, final, q_start, log):

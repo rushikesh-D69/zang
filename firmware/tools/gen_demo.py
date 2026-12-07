@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Generate the firmware demo library from the CANONICAL ai_stack/config/demo.json (+ robot.json joint indices).
+
+    python3 firmware/tools/gen_demo.py           # write
+    python3 firmware/tools/gen_demo.py --check   # exit 1 if stale
+
+Outputs (never edit by hand):
+    zang_p4/components/demo/include/demo_lib.h
+    zang_p4/components/demo/demo_lib.c
+Routines, voice lines and cockpit styles become const tables; colours become native RGB565.
+"""
+import hashlib
+import json
+import math
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FW = os.path.dirname(HERE)
+CONFIG = os.path.join(os.path.dirname(FW), "ai_stack", "config")
+SRC = os.path.join(CONFIG, "demo.json")
+ROBOT = os.path.join(CONFIG, "robot.json")
+ROBOT_DATA = json.load(open(ROBOT))
+OUT = os.path.join(FW, "zang_p4", "components", "demo")
+
+CHANNELS = ["yaw", "sway", "bob"]
+VIEWS = ["window", "wide", "close"]
+FX = ["none", "stars", "grid"]
+ARTS = ["cockpit", "realistic", "anime", "comic", "pixel", "sketch", "portrait", "clay"]
+COLORS = ["sky0", "sky1", "ground", "city", "frame", "hud", "accent", "warn", "suit", "visor", "glow"]
+SPEAKERS = ["pilot", "ai"]
+
+
+def cf(x):
+    t = repr(float(x))
+    return (t if any(c in t for c in ".e") else t + ".0") + "f"
+
+
+def rgb565(hexs):
+    h = hexs.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return ((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3)
+
+
+def cname(s):
+    return re.sub(r"[^A-Z0-9]", "_", s.upper())
+
+
+def cstr(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def validate(d, joints):
+    names = [ln["name"] for ln in d["lines"]]
+    for r in d["routines"]:
+        keys = r["keys"]
+        if not keys or keys[0][0] != 0 or any(b[0] <= a[0] for a, b in zip(keys, keys[1:])):
+            sys.exit(f"demo.json: routine {r['name']}: keys must start at 0 ms and strictly increase")
+        if keys[-1][0] > r["duration_ms"]:
+            sys.exit(f"demo.json: routine {r['name']}: a key is past duration_ms")
+        if r["loop"] and keys[0][1:] != keys[-1][1:]:
+            sys.exit(f"demo.json: looping routine {r['name']} must end where it starts")
+        for o in r["osc"]:
+            if o[0] not in CHANNELS or o[2] <= 0:
+                sys.exit(f"demo.json: routine {r['name']}: bad osc {o}")
+            if r["loop"] and r["duration_ms"] % o[2]:
+                sys.exit(f"demo.json: looping routine {r['name']}: osc period {o[2]} must divide duration_ms "
+                         f"{r['duration_ms']} (else the pose jumps at every wrap)")
+        for c in r["cues"]:
+            if c[1] not in names or not 0 <= c[0] <= r["duration_ms"]:
+                sys.exit(f"demo.json: routine {r['name']}: bad cue {c}")
+    for s in d["styles"]:
+        if s.get("art", "cockpit") not in ARTS:
+            sys.exit(f"demo.json: style {s['name']}: art must be one of {ARTS}")
+        if s["view"] not in VIEWS or s["fx"] not in FX or s["pilots"] not in (1, 2):
+            sys.exit(f"demo.json: style {s['name']}: bad view/fx/pilots")
+        if sorted(s["c"]) != sorted(COLORS):
+            sys.exit(f"demo.json: style {s['name']}: colours must be exactly {COLORS}")
+    for ch in ("yaw", "sway"):
+        for j, _ in d["mapping"][ch]:
+            if j not in joints:
+                sys.exit(f"demo.json: mapping {ch}: unknown joint {j}")
+    for j in d["mapping"]["bob"]:
+        if j not in joints:
+            sys.exit(f"demo.json: mapping bob: unknown joint {j}")
+    if len(d["styles"]) > 255 or len(d["routines"]) > 255 or len(d["lines"]) > 255:
+        sys.exit("demo.json: ids are u8")
+
+
+def calib_rows(d, robot):
+    """Demo-only servo calibration -> per joint (zero_ticks, sign, lower_rad, upper_rad); validates against robot.json."""
+    cal = d["calibration"]
+    tpr = cal["ticks_per_rev"]
+    rows = []
+    for j in robot["joints"]:
+        c = cal["joints"].get(j["name"])
+        if c is None:
+            sys.exit(f"demo.json: calibration: joint {j['name']} missing")
+        if c["sign"] not in (1, -1) or not 0 <= c["min"] < c["max"] <= 360 or not c["min"] <= c["s0"] <= c["max"]:
+            sys.exit(f"demo.json: calibration {j['name']}: bad sign / window (dial 0..360, s0 inside min..max)")
+        home_dial = c["s0"] + c["sign"] * math.degrees(j["home"])
+        if not c["min"] - 1e-6 <= home_dial <= c["max"] + 1e-6:
+            sys.exit(f"demo.json: calibration {j['name']}: home ({home_dial:.1f} dial) is outside {c['min']}..{c['max']}")
+        qa, qb = (c["sign"] * math.radians(c[k] - c["s0"]) for k in ("min", "max"))
+        rows.append((round(c["s0"] * tpr / 360.0), c["sign"], min(qa, qb) + 0.0, max(qa, qb) + 0.0))
+    extra = set(cal["joints"]) - {j["name"] for j in robot["joints"]}
+    if extra:
+        sys.exit(f"demo.json: calibration: unknown joints {sorted(extra)}")
+    return rows
+
+
+CALIB = []
+
+
+def render(d, joints, sha):
+    validate(d, joints)
+    CALIB[:] = calib_rows(d, ROBOT_DATA)
+    gen = "/* GENERATED by firmware/tools/gen_demo.py from ai_stack/config/demo.json - do not edit. */\n"
+    ch, tm, bt = d["channels"], d["timing"], d["bob_table"]
+    line_idx = {ln["name"]: i for i, ln in enumerate(d["lines"])}
+    h = [gen, "#pragma once\n\n#include <stdint.h>\n\n#ifdef __cplusplus\nextern \"C\"\n{\n#endif\n\n",
+         f'#define DEMO_SOURCE_SHA256 "{sha}"\n',
+         f"#define DEMO_N_STYLES   {len(d['styles'])}\n#define DEMO_N_ROUTINES {len(d['routines'])}\n"
+         f"#define DEMO_N_LINES    {len(d['lines'])}\n\n"]
+    for c in CHANNELS:
+        h.append(f"#define DEMO_{c.upper()}_MIN {cf(ch[c]['min'])}\n#define DEMO_{c.upper()}_MAX {cf(ch[c]['max'])}\n")
+    h.append(f"\n#define DEMO_BLEND_IN_MS {int(tm['blend_in_ms'])}\n#define DEMO_STOP_MS     {int(tm['stop_ms'])}\n"
+             f"#define DEMO_TICK_MS     {int(tm['tick_ms'])}\n#define DEMO_LEAD_MS     {int(tm['lead_ms'])}\n\n")
+    h.append(f"#define DEMO_BOB_STEP_MM {cf(bt['step_mm'])}\n#define DEMO_BOB_ROWS    {len(bt['rows'])}\n")
+    h.append(f"#define DEMO_N_YAW_MAP   {len(d['mapping']['yaw'])}\n#define DEMO_N_SWAY_MAP  {len(d['mapping']['sway'])}\n\n")
+    h.append("typedef enum\n{\n" + "".join(f"    DEMO_CH_{c.upper()} = {i},\n" for i, c in enumerate(CHANNELS))
+             + "    DEMO_N_CH\n} demo_channel_t;\n\n")
+    h.append("typedef enum\n{\n" + "".join(f"    COCKPIT_VIEW_{v.upper()} = {i},\n" for i, v in enumerate(VIEWS))
+             + "} cockpit_view_t;\n\n")
+    h.append("typedef enum\n{\n" + "".join(f"    COCKPIT_FX_{v.upper()} = {i},\n" for i, v in enumerate(FX))
+             + "} cockpit_fx_t;\n\n")
+    h.append("typedef enum\n{\n" + "".join(f"    COCKPIT_ART_{v.upper()} = {i},\n" for i, v in enumerate(ARTS))
+             + "} cockpit_art_t;\n\n")
+    h.append("typedef enum\n{\n" + "".join(f"    CC_{v.upper()} = {i},\n" for i, v in enumerate(COLORS))
+             + "    CC_COUNT\n} cockpit_color_t;\n\n")
+    h.append("typedef enum\n{\n" + "".join(f"    DEMO_SPEAKER_{v.upper()} = {i},\n" for i, v in enumerate(SPEAKERS))
+             + "} demo_speaker_t;\n\n")
+    h.append("typedef enum\n{\n" + "".join(f"    DEMO_ROUTINE_{cname(r['name'])} = {i},\n"
+                                            for i, r in enumerate(d["routines"])) + "} demo_routine_id_t;\n\n")
+    h.append("typedef enum\n{\n" + "".join(f"    DEMO_LINE_{cname(ln['name'])} = {i},\n"
+                                            for i, ln in enumerate(d["lines"])) + "} demo_line_id_t;\n\n")
+    h.append("typedef struct\n{\n    uint32_t t_ms;\n    float v[DEMO_N_CH];\n} demo_key_t;\n\n"
+             "typedef struct\n{\n    uint8_t ch;\n    float amp;\n    uint32_t period_ms;\n    float phase;\n} demo_osc_t;\n\n"
+             "typedef struct\n{\n    uint32_t t_ms;\n    uint8_t line;\n} demo_cue_t;\n\n"
+             "typedef struct\n{\n    const char *name, *title;\n    uint8_t loop;\n    uint32_t duration_ms;\n"
+             "    const demo_key_t *keys;\n    uint8_t n_keys;\n    const demo_osc_t *osc;\n    uint8_t n_osc;\n"
+             "    const demo_cue_t *cues;\n    uint8_t n_cues;\n} demo_routine_t;\n\n"
+             "typedef struct\n{\n    const char *name, *text;\n    uint8_t speaker;\n} demo_line_t;\n\n"
+             "typedef struct\n{\n    const char *name, *title;\n    uint8_t art, view, pilots, fx;\n"
+             "    uint16_t c[CC_COUNT]; /* native RGB565 */\n} demo_style_t;\n\n"
+             "typedef struct\n{\n    uint8_t joint; /* robot.json index */\n    float sign;\n} demo_map_t;\n\n")
+    h.append("extern const demo_routine_t demo_routines[DEMO_N_ROUTINES];\n"
+             "extern const demo_line_t demo_lines[DEMO_N_LINES];\n"
+             "extern const demo_style_t demo_styles[DEMO_N_STYLES];\n"
+             "extern const demo_map_t demo_yaw_map[DEMO_N_YAW_MAP];\n"
+             "extern const demo_map_t demo_sway_map[DEMO_N_SWAY_MAP];\n"
+             "/* bob joints: left hip pitch, left knee pitch, right hip pitch, right knee pitch */\n"
+             "extern const uint8_t demo_bob_joints[4];\n"
+             "/* row k = k * DEMO_BOB_STEP_MM of crouch: {hip_pitch, knee_pitch} delta from home, rad */\n"
+             "extern const float demo_bob_table[DEMO_BOB_ROWS][2];\n"
+             "/* demo-only servo calibration, robot.json joint order: zero_ticks = servo ticks at model angle 0, sign = tick\n"
+             " * direction vs model angle, [lower, upper] = allowed model angle (the demo's hard limits), rad */\n"
+             "#define DEMO_CALIB_TICKS_PER_REV %d\n"
+             "typedef struct\n{\n    int16_t zero_ticks;\n    int8_t sign;\n    float lower_rad, upper_rad;\n} demo_calib_t;\n"
+             "extern const demo_calib_t demo_calib[%d];\n\n"
+             "#ifdef __cplusplus\n}\n#endif\n" % (d["calibration"]["ticks_per_rev"], len(CALIB)))
+
+    c = [gen, '#include "demo_lib.h"\n\n#include <stddef.h>\n\n']
+    for i, r in enumerate(d["routines"]):
+        n = cname(r["name"]).lower()
+        c.append(f"static const demo_key_t keys_{n}[] = {{\n")
+        c += [f"    {{{int(k[0])}, {{{cf(k[1])}, {cf(k[2])}, {cf(k[3])}}}}},\n" for k in r["keys"]]
+        c.append("};\n")
+        if r["osc"]:
+            c.append(f"static const demo_osc_t osc_{n}[] = {{\n")
+            c += [f"    {{DEMO_CH_{o[0].upper()}, {cf(o[1])}, {int(o[2])}, {cf(o[3])}}},\n" for o in r["osc"]]
+            c.append("};\n")
+        if r["cues"]:
+            c.append(f"static const demo_cue_t cues_{n}[] = {{\n")
+            c += [f"    {{{int(q[0])}, DEMO_LINE_{cname(q[1])}}},\n" for q in sorted(r["cues"])]
+            c.append("};\n")
+    c.append("\nconst demo_routine_t demo_routines[DEMO_N_ROUTINES] = {\n")
+    for r in d["routines"]:
+        n = cname(r["name"]).lower()
+        c.append(f"    {{{cstr(r['name'])}, {cstr(r['title'])}, {int(r['loop'])}, {int(r['duration_ms'])}, "
+                 f"keys_{n}, {len(r['keys'])}, {'osc_' + n if r['osc'] else 'NULL'}, {len(r['osc'])}, "
+                 f"{'cues_' + n if r['cues'] else 'NULL'}, {len(r['cues'])}}},\n")
+    c.append("};\n\nconst demo_line_t demo_lines[DEMO_N_LINES] = {\n")
+    c += [f"    {{{cstr(ln['name'])}, {cstr(ln['text'])}, DEMO_SPEAKER_{ln['speaker'].upper()}}},\n" for ln in d["lines"]]
+    c.append("};\n\nconst demo_style_t demo_styles[DEMO_N_STYLES] = {\n")
+    for s in d["styles"]:
+        cols = ", ".join(f"0x{rgb565(s['c'][k]):04X}" for k in COLORS)
+        c.append(f"    {{{cstr(s['name'])}, {cstr(s['title'])}, COCKPIT_ART_{s.get('art', 'cockpit').upper()}, "
+                 f"COCKPIT_VIEW_{s['view'].upper()}, {s['pilots']}, "
+                 f"COCKPIT_FX_{s['fx'].upper()}, {{{cols}}}}},\n")
+    c.append("};\n\n")
+    for chn in ("yaw", "sway"):
+        c.append(f"const demo_map_t demo_{chn}_map[DEMO_N_{chn.upper()}_MAP] = {{"
+                 + ", ".join(f"{{{joints[j]}, {cf(s)}}}" for j, s in d["mapping"][chn]) + "};\n")
+    c.append("const uint8_t demo_bob_joints[4] = {" + ", ".join(str(joints[j]) for j in d["mapping"]["bob"]) + "};\n\n")
+    c.append("const demo_calib_t demo_calib[%d] = {\n" % len(CALIB))
+    c += [f"    {{{z}, {sg}, {cf(lo)}, {cf(hi)}}},\n" for z, sg, lo, hi in CALIB]
+    c.append("};\n\n")
+    c.append("const float demo_bob_table[DEMO_BOB_ROWS][2] = {\n")
+    c += [f"    {{{cf(a)}, {cf(b)}}},\n" for a, b in bt["rows"]]
+    c.append("};\n")
+    del line_idx
+    return "".join(h), "".join(c)
+
+
+def main():
+    check = "--check" in sys.argv
+    raw = open(SRC, "rb").read()
+    d = json.loads(raw)
+    joints = {j["name"]: j["index"] for j in json.load(open(ROBOT))["joints"]}
+    sha = hashlib.sha256(raw).hexdigest()[:16]
+    h, c = render(d, joints, sha)
+    outs = {os.path.join(OUT, "include", "demo_lib.h"): h, os.path.join(OUT, "demo_lib.c"): c}
+    stale = [p for p, txt in outs.items() if not os.path.exists(p) or open(p).read() != txt]
+    if check:
+        if stale:
+            print("demo_lib STALE: run firmware/tools/gen_demo.py")
+            sys.exit(1)
+        print("demo_lib up to date")
+        return
+    for p, txt in outs.items():
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as fh:
+            fh.write(txt)
+    print(f"demo_lib: {len(d['styles'])} styles, {len(d['routines'])} routines, {len(d['lines'])} lines -> {OUT}")
+
+
+if __name__ == "__main__":
+    main()

@@ -21,6 +21,10 @@ endif()
 
 # Zang: vendored defaults (+ their .esp32c2 variants, loaded automatically) then the Zang overlay.
 set(SDKCONFIG_DEFAULTS "sdkconfig.defaults;sdkconfig.defaults.zang")
+# Demo profile (firmware/Makefile demo-c2-*: -B build_demo -D ZANG_PROFILE=demo): one more overlay.
+if(ZANG_PROFILE STREQUAL "demo")
+    list(APPEND SDKCONFIG_DEFAULTS "sdkconfig.defaults.zang_demo")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 list(APPEND EXCLUDE_COMPONENTS lwip esp_netif)
 

@@ -3,34 +3,110 @@ menu "Servo pins"
 config ZANG_PIN_SERVO_TX
     int "SERVO_TX (net SS_P (rework))"
     range -1 54
+    default -1 if ZANG_BOARD_QUAD_FRONT
     default 47
     help
-        v0.0.1 REWORK WIRE: SS_P -> GPIO47, UART TX driven open-drain (bus pulled up 1k on the board). Schematic v0.0.1 default: 47. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        v0.0.1 REWORK WIRE: SS_P -> GPIO47, UART TX driven open-drain (bus pulled up 1k on the board). Zang v0.0.1 default: 47, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_SERVO_RX
     int "SERVO_RX (net SS_N (rework))"
     range -1 54
+    default -1 if ZANG_BOARD_QUAD_FRONT
     default 48
     help
-        v0.0.1 REWORK WIRE: SS_N -> GPIO48, UART RX. Schematic v0.0.1 default: 48. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        v0.0.1 REWORK WIRE: SS_N -> GPIO48, UART RX. Zang v0.0.1 default: 48, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_SERVO_DIR
     int "SERVO_DIR (net -)"
     range -1 54
     default -1
     help
-        Half-duplex buffer direction (UART RTS). -1 = single wire with echo (v0.0.1). Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Half-duplex buffer direction (UART RTS). -1 = single wire with echo (v0.0.1). Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_SERVO_PWR_EN
     int "SERVO_PWR_EN (net -)"
     range -1 54
     default -1
     help
-        Servo power switch. -1 = none (v0.0.1: servos on the raw 2S pack through PTCs). Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Servo power switch. -1 = none (v0.0.1: servos on the raw 2S pack through PTCs). Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
+
+endmenu
+menu "Pwm pins"
+config ZANG_PIN_PWM_1
+    int "PWM_1 (net -)"
+    range -1 54
+    default 47 if ZANG_BOARD_QUAD_FRONT
+    default -1
+    help
+        Hobby-servo PWM output 1 (stack header JP1): only on the Quad front board. Zang v0.0.1 default: -1, Quad front default: 47.
+        -1 = not assigned: the driver that needs it is skipped at boot.
+
+config ZANG_PIN_PWM_2
+    int "PWM_2 (net -)"
+    range -1 54
+    default 48 if ZANG_BOARD_QUAD_FRONT
+    default -1
+    help
+        PWM output 2 (JP1). Zang v0.0.1 default: -1, Quad front default: 48.
+        -1 = not assigned: the driver that needs it is skipped at boot.
+
+config ZANG_PIN_PWM_3
+    int "PWM_3 (net -)"
+    range -1 54
+    default 51 if ZANG_BOARD_QUAD_FRONT
+    default -1
+    help
+        PWM output 3 (JP1). Zang v0.0.1 default: -1, Quad front default: 51.
+        -1 = not assigned: the driver that needs it is skipped at boot.
+
+config ZANG_PIN_PWM_4
+    int "PWM_4 (net -)"
+    range -1 54
+    default 4 if ZANG_BOARD_QUAD_FRONT
+    default -1
+    help
+        PWM output 4 (JP1). Zang v0.0.1 default: -1, Quad front default: 4.
+        -1 = not assigned: the driver that needs it is skipped at boot.
+
+config ZANG_PIN_PWM_5
+    int "PWM_5 (net -)"
+    range -1 54
+    default 3 if ZANG_BOARD_QUAD_FRONT
+    default -1
+    help
+        PWM output 5 (JP1). Zang v0.0.1 default: -1, Quad front default: 3.
+        -1 = not assigned: the driver that needs it is skipped at boot.
+
+config ZANG_PIN_PWM_6
+    int "PWM_6 (net -)"
+    range -1 54
+    default 2 if ZANG_BOARD_QUAD_FRONT
+    default -1
+    help
+        PWM output 6 (JP1). Zang v0.0.1 default: -1, Quad front default: 2.
+        -1 = not assigned: the driver that needs it is skipped at boot.
+
+config ZANG_PIN_PWM_7
+    int "PWM_7 (net -)"
+    range -1 54
+    default 1 if ZANG_BOARD_QUAD_FRONT
+    default -1
+    help
+        PWM output 7 (JP1). Zang v0.0.1 default: -1, Quad front default: 1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
+
+config ZANG_PIN_PWM_8
+    int "PWM_8 (net -)"
+    range -1 54
+    default 0 if ZANG_BOARD_QUAD_FRONT
+    default -1
+    help
+        PWM output 8 (JP1). Zang v0.0.1 default: -1, Quad front default: 0.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu
 menu "Display pins"
@@ -39,48 +115,48 @@ config ZANG_PIN_LCD_MOSI
     range -1 54
     default 19
     help
-        TFT SPI data. Schematic v0.0.1 default: 19. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        TFT SPI data. Zang v0.0.1 default: 19, Quad front default: 19.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_LCD_SCLK
     int "LCD_SCLK (net LCD_SCLK)"
     range -1 54
     default 20
     help
-        TFT SPI clock. Schematic v0.0.1 default: 20. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        TFT SPI clock. Zang v0.0.1 default: 20, Quad front default: 20.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_LCD_CS
     int "LCD_CS (net LCD_CS)"
     range -1 54
     default 21
     help
-        TFT chip select (VERIFY it reaches FPC pin 8). Schematic v0.0.1 default: 21. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        TFT chip select (VERIFY it reaches FPC pin 8). Zang v0.0.1 default: 21, Quad front default: 21.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_LCD_DC
     int "LCD_DC (net LCD_DC)"
     range -1 54
     default 22
     help
-        TFT data/command. Schematic v0.0.1 default: 22. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        TFT data/command. Zang v0.0.1 default: 22, Quad front default: 22.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_LCD_RST
     int "LCD_RST (net -)"
     range -1 54
     default -1
     help
-        TFT reset: not wired on v0.0.1 (firmware sends SWRESET). Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        TFT reset: not wired on v0.0.1 (firmware sends SWRESET). Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_LCD_BL
     int "LCD_BL (net LCD_BKL)"
     range -1 54
     default 23
     help
-        Backlight, AO3401A P-MOSFET gate: ACTIVE LOW, LEDC PWM. Schematic v0.0.1 default: 23. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Backlight, AO3401A P-MOSFET gate: ACTIVE LOW, LEDC PWM. Zang v0.0.1 default: 23, Quad front default: 23.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu
 menu "Camera pins"
@@ -89,112 +165,112 @@ config ZANG_PIN_CAM_D0
     range -1 54
     default 8
     help
-        DVP data 0 (sensor Y2). Schematic v0.0.1 default: 8. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP data 0 (sensor Y2). Zang v0.0.1 default: 8, Quad front default: 8.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_D1
     int "CAM_D1 (net CAM_D1)"
     range -1 54
     default 6
     help
-        DVP data 1 (Y3). Schematic v0.0.1 default: 6. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP data 1 (Y3). Zang v0.0.1 default: 6, Quad front default: 6.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_D2
     int "CAM_D2 (net CAM_D2)"
     range -1 54
     default 5
     help
-        DVP data 2 (Y4). Schematic v0.0.1 default: 5. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP data 2 (Y4). Zang v0.0.1 default: 5, Quad front default: 5.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_D3
     int "CAM_D3 (net CAM_D3)"
     range -1 54
     default 7
     help
-        DVP data 3 (Y5). Schematic v0.0.1 default: 7. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP data 3 (Y5). Zang v0.0.1 default: 7, Quad front default: 7.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_D4
     int "CAM_D4 (net CAM_D4)"
     range -1 54
     default 9
     help
-        DVP data 4 (Y6). Schematic v0.0.1 default: 9. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP data 4 (Y6). Zang v0.0.1 default: 9, Quad front default: 9.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_D5
     int "CAM_D5 (net CAM_D5)"
     range -1 54
     default 11
     help
-        DVP data 5 (Y7). Schematic v0.0.1 default: 11. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP data 5 (Y7). Zang v0.0.1 default: 11, Quad front default: 11.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_D6
     int "CAM_D6 (net CAM_D6)"
     range -1 54
     default 12
     help
-        DVP data 6 (Y8). Schematic v0.0.1 default: 12. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP data 6 (Y8). Zang v0.0.1 default: 12, Quad front default: 12.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_D7
     int "CAM_D7 (net CAM_D7)"
     range -1 54
     default 14
     help
-        DVP data 7 (Y9). Schematic v0.0.1 default: 14. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP data 7 (Y9). Zang v0.0.1 default: 14, Quad front default: 14.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_PCLK
     int "CAM_PCLK (net CAM_PCLK)"
     range -1 54
     default 10
     help
-        DVP pixel clock (input). Schematic v0.0.1 default: 10. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP pixel clock (input). Zang v0.0.1 default: 10, Quad front default: 10.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_XCLK
     int "CAM_XCLK (net CAM_XCLK)"
     range -1 54
     default 13
     help
-        Sensor master clock, generated by the P4 (20 MHz). Schematic v0.0.1 default: 13. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Sensor master clock, generated by the P4 (20 MHz). Zang v0.0.1 default: 13, Quad front default: 13.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_HREF
     int "CAM_HREF (net CAM_DE)"
     range -1 54
     default 15
     help
-        DVP HREF / data enable, active high. Schematic v0.0.1 default: 15. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP HREF / data enable, active high. Zang v0.0.1 default: 15, Quad front default: 15.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_VSYNC
     int "CAM_VSYNC (net CAM_VSYNC)"
     range -1 54
     default 16
     help
-        DVP VSYNC, active high. Schematic v0.0.1 default: 16. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        DVP VSYNC, active high. Zang v0.0.1 default: 16, Quad front default: 16.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_PWDN
     int "CAM_PWDN (net -)"
     range -1 54
     default -1
     help
-        Sensor power-down: FLOATING on v0.0.1 (rework: tie to GND). Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Sensor power-down: FLOATING on v0.0.1 (rework: tie to GND). Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_CAM_RESET
     int "CAM_RESET (net -)"
     range -1 54
     default -1
     help
-        Sensor reset: pulled up only (firmware uses SCCB soft reset). Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Sensor reset: pulled up only (firmware uses SCCB soft reset). Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu
 menu "I2c pins"
@@ -203,16 +279,16 @@ config ZANG_PIN_I2C_SCL
     range -1 54
     default 17
     help
-        I2C clock (camera SCCB; future IMU). 4.7k pull-up. Schematic v0.0.1 default: 17. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        I2C clock (camera SCCB; future IMU). 4.7k pull-up. Zang v0.0.1 default: 17, Quad front default: 17.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_I2C_SDA
     int "I2C_SDA (net I2C_SDA)"
     range -1 54
     default 18
     help
-        I2C data. 4.7k pull-up. Schematic v0.0.1 default: 18. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        I2C data. 4.7k pull-up. Zang v0.0.1 default: 18, Quad front default: 18.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu
 menu "Audio pins"
@@ -221,64 +297,64 @@ config ZANG_PIN_I2S_DOUT
     range -1 54
     default 30
     help
-        I2S data to the NS4168 class-D amp. Schematic v0.0.1 default: 30. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        I2S data to the NS4168 class-D amp. Zang v0.0.1 default: 30, Quad front default: 30.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_I2S_BCLK
     int "I2S_BCLK (net I2S_BCLK)"
     range -1 54
     default 31
     help
-        I2S bit clock. Schematic v0.0.1 default: 31. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        I2S bit clock. Zang v0.0.1 default: 31, Quad front default: 31.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_I2S_WS
     int "I2S_WS (net I2S_WS)"
     range -1 54
     default 33
     help
-        I2S word select (LRCK). Schematic v0.0.1 default: 33. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        I2S word select (LRCK). Zang v0.0.1 default: 33, Quad front default: 33.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_I2S_MCLK
     int "I2S_MCLK (net -)"
     range -1 54
     default -1
     help
-        I2S MCLK (codec option only; NS4168 needs none). Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        I2S MCLK (codec option only; NS4168 needs none). Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_I2S_DIN
     int "I2S_DIN (net -)"
     range -1 54
     default -1
     help
-        I2S data in (codec option only). Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        I2S data in (codec option only). Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_AMP_EN
     int "AMP_EN (net -)"
     range -1 54
     default -1
     help
-        Amp enable / mute (NS4168 CTRL is hard-wired on v0.0.1). Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Amp enable / mute (NS4168 CTRL is hard-wired on v0.0.1). Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_PDM_CLK
     int "PDM_CLK (net MIC_CLK)"
     range -1 54
     default 45
     help
-        PDM microphone clock (two mics share it, L/R straps). Schematic v0.0.1 default: 45. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        PDM microphone clock (two mics share it, L/R straps). Zang v0.0.1 default: 45, Quad front default: 45.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_PDM_DATA
     int "PDM_DATA (net MIC_DATA)"
     range -1 54
     default 46
     help
-        PDM microphone data. Schematic v0.0.1 default: 46. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        PDM microphone data. Zang v0.0.1 default: 46, Quad front default: 46.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu
 menu "Sd pins"
@@ -287,56 +363,56 @@ config ZANG_PIN_SD_CLK
     range -1 54
     default 42
     help
-        SD clock (slot 1 via GPIO matrix: board is NOT on slot-0 IOMUX pins). Schematic v0.0.1 default: 42. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        SD clock (slot 1 via GPIO matrix: board is NOT on slot-0 IOMUX pins). Zang v0.0.1 default: 42, Quad front default: 42.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_SD_CMD
     int "SD_CMD (net SD_CMD)"
     range -1 54
     default 41
     help
-        SD command. Schematic v0.0.1 default: 41. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        SD command. Zang v0.0.1 default: 41, Quad front default: 41.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_SD_D0
     int "SD_D0 (net SD_D0)"
     range -1 54
     default 43
     help
-        SD data 0. Schematic v0.0.1 default: 43. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        SD data 0. Zang v0.0.1 default: 43, Quad front default: 43.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_SD_D1
     int "SD_D1 (net SD_D1)"
     range -1 54
     default 44
     help
-        SD data 1. Schematic v0.0.1 default: 44. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        SD data 1. Zang v0.0.1 default: 44, Quad front default: 44.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_SD_D2
     int "SD_D2 (net SD_D2)"
     range -1 54
     default 39
     help
-        SD data 2. Schematic v0.0.1 default: 39. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        SD data 2. Zang v0.0.1 default: 39, Quad front default: 39.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_SD_D3
     int "SD_D3 (net SD_D3)"
     range -1 54
     default 40
     help
-        SD data 3. Schematic v0.0.1 default: 40. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        SD data 3. Zang v0.0.1 default: 40, Quad front default: 40.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_SD_DET
     int "SD_DET (net -)"
     range -1 54
     default -1
     help
-        Card detect: not wired. Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Card detect: not wired. Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu
 menu "C2 pins"
@@ -345,32 +421,32 @@ config ZANG_PIN_C2_UART_RX
     range -1 54
     default 26
     help
-        P4 RX <- C2 U0TXD (GPIO20). Net is named from the C2 side. Schematic v0.0.1 default: 26. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        P4 RX <- C2 U0TXD (GPIO20). Net is named from the C2 side. Zang v0.0.1 default: 26, Quad front default: 26.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_C2_UART_TX
     int "C2_UART_TX (net RX (C2 U0RXD))"
     range -1 54
     default 27
     help
-        P4 TX -> C2 U0RXD (GPIO19). Net is named from the C2 side. Schematic v0.0.1 default: 27. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        P4 TX -> C2 U0RXD (GPIO19). Net is named from the C2 side. Zang v0.0.1 default: 27, Quad front default: 27.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_C2_BOOT
     int "C2_BOOT (net BOOT_C2)"
     range -1 54
     default 28
     help
-        C2 GPIO9 boot strap (low at reset = download mode). Schematic v0.0.1 default: 28. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        C2 GPIO9 boot strap (low at reset = download mode). Zang v0.0.1 default: 28, Quad front default: 28.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_C2_EN
     int "C2_EN (net EN_C2)"
     range -1 54
     default 29
     help
-        C2 CHIP_EN (low = reset); ESP-Hosted reset line. Schematic v0.0.1 default: 29. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        C2 CHIP_EN (low = reset); ESP-Hosted reset line. Zang v0.0.1 default: 29, Quad front default: 29.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu
 menu "Imu pins"
@@ -379,8 +455,8 @@ config ZANG_PIN_IMU_INT
     range -1 54
     default -1
     help
-        IMU interrupt: no IMU on v0.0.1. Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        IMU interrupt: no IMU on v0.0.1. Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu
 menu "Ui pins"
@@ -389,24 +465,24 @@ config ZANG_PIN_STATUS_LED
     range -1 54
     default -1
     help
-        Status LED: none. Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Status LED: none. Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_BTN_USER
     int "BTN_USER (net -)"
     range -1 54
     default -1
     help
-        User button: none (BOOT button is the GPIO35 strap). Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        User button: none (BOOT button is the GPIO35 strap). Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 config ZANG_PIN_BTN_ESTOP
     int "BTN_ESTOP (net -)"
     range -1 54
     default -1
     help
-        Emergency-stop input, active low: none. Schematic v0.0.1 default: -1. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Emergency-stop input, active low: none. Zang v0.0.1 default: -1, Quad front default: -1.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu
 menu "Power pins"
@@ -415,7 +491,7 @@ config ZANG_PIN_VBAT_ADC
     range -1 54
     default 52
     help
-        Battery divider 20k/10k (x3) on ADC2_CH3. Schematic v0.0.1 default: 52. -1 = not assigned: the driver that
-        needs it is skipped at boot.
+        Battery divider 20k/10k (x3) on ADC2_CH3. Zang v0.0.1 default: 52, Quad front default: 52.
+        -1 = not assigned: the driver that needs it is skipped at boot.
 
 endmenu

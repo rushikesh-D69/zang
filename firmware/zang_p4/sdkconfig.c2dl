@@ -1,0 +1,2 @@
+# ---- C2 flash helper overlay (ZANG_C2_FLASH=1): the P4 holds the ESP32-C2 in ROM download mode, Wi-Fi stays off.
+CONFIG_ZANG_C2_DOWNLOAD_MODE=y

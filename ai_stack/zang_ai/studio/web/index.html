@@ -28,6 +28,7 @@
     <button data-tab="pose">Pose</button>
     <button data-tab="policies">Policies</button>
     <button data-tab="device">Device</button>
+    <button data-tab="demo" class="demo-tab">Demo</button>
   </nav>
   <div class="chips">
     <span id="chip-safety" class="chip"><i></i>SAFETY</span>
@@ -89,6 +90,28 @@
         <label class="slider"><span>Gaze Y</span><input id="f-gy" type="range" min="-25" max="25" step="1" value="0"><output>0</output></label>
         <label class="check"><input id="f-talk" type="checkbox"> Talking (mouth animates)</label>
         <label class="check"><input id="f-hold" type="checkbox"> Hold (no idle blink / drift)</label>
+
+        <span class="cap sec">Indicators <em>ring around the face</em></span>
+        <label class="check"><input id="ind-listen" type="checkbox"> Listening (ring follows the level)</label>
+        <label class="slider"><span>Level</span><input id="ind-level" type="range" min="0" max="1" step="0.05" value="0.5"><output>0.50</output></label>
+        <label class="check"><input id="ind-think" type="checkbox"> Thinking (spinner)</label>
+        <label class="check"><input id="ind-speak" type="checkbox"> Speaking (segments, mouth moves)</label>
+
+        <span class="cap sec">Status icons</span>
+        <label class="check"><input id="st-on" type="checkbox"> Show battery + Wi-Fi</label>
+        <label class="slider"><span>Battery</span><input id="st-batt" type="range" min="0" max="100" step="1" value="100"><output>100%</output></label>
+        <label class="slider"><span>Wi-Fi bars</span><input id="st-wifi" type="range" min="0" max="3" step="1" value="3"><output>3</output></label>
+
+        <span class="cap sec">Screens <em>replace the face</em></span>
+        <div id="screens" class="screens"></div>
+        <label class="slider"><span>Progress</span><input id="scr-prog" type="range" min="0" max="1" step="0.01" value="0.6"><output>0.60</output></label>
+        <label class="slider"><span>Clock</span><input id="scr-clock" type="range" min="0" max="1439" step="1" value="754"><output>12:34</output></label>
+
+        <span class="cap sec">System events <em>screen + voice + face</em></span>
+        <div class="row"><select id="sys-voice" aria-label="Voice"></select><button id="sys-boot" title="boot, setup, Wi-Fi, connected, hello">Boot sequence</button></div>
+        <label class="check"><input id="sys-here" type="checkbox" checked> Play the voice here (robot stays silent)</label>
+        <div id="sysevents" class="sysevents"></div>
+        <p class="hint" id="sys-note"></p>
         <details><summary>Face designer · all parameters</summary>
           <div id="fparams" class="sliders"></div>
           <div class="row"><button id="f-reset">Reset</button><button id="f-copy">Copy as emotion JSON</button></div>
@@ -152,12 +175,47 @@
       <div class="group"><span class="cap">Robot link · ZLink/UDP</span>
         <div class="row"><input id="host" value="127.0.0.1" aria-label="Host"><input id="port" value="4210" class="narrow" aria-label="Port"></div>
         <button id="connect">Connect</button>
-        <p class="hint">No robot? <code>make emulator</code></p>
+        <div class="row"><select id="usb-port" aria-label="USB port"></select><button id="connect-usb">USB connect</button><button id="usb-refresh" title="Rescan USB ports">↻</button></div>
+        <p class="hint">No robot? <code>make emulator</code>. USB needs no Wi-Fi: plug the board in and pick its port (close any serial monitor first).</p>
       </div>
       <div class="row three"><button id="torque">Torque</button><button id="home">Home</button><button id="hold">Hold</button></div>
       <button id="estop" class="danger">E-STOP</button>
       <button id="robot-play">Play current motion on robot</button>
       <pre id="robot-state" class="log mono-table"></pre>
+    </section>
+
+    <section data-panel="demo" class="panel">
+      <div class="group demo-link">
+        <span class="cap">Demo robot <em>firmware: make demo · Wi-Fi ZANG-DEMO</em></span>
+        <div class="row"><select id="demo-usb" aria-label="USB port"></select><button id="demo-usb-connect" title="ZLink over the USB cable: no Wi-Fi needed">USB connect</button><button id="demo-usb-refresh" title="Rescan USB ports">↻</button></div>
+        <div class="row"><input id="demo-host" value="192.168.4.1" aria-label="Robot Wi-Fi address"><button id="demo-connect">Wi-Fi connect</button></div>
+        <p class="hint" id="demo-status">Not connected: everything below previews on the twin.</p>
+        <div class="row three"><button id="demo-torque">Torque on</button><button id="demo-stop">Ease home</button><button id="demo-estop" class="danger">E-STOP</button></div>
+      </div>
+
+      <div class="cockpit-wrap"><canvas id="cockpit" width="240" height="240" aria-label="Chest display preview"></canvas></div>
+      <div class="seg wide" id="demo-view" role="group" aria-label="What the chest display shows">
+        <button data-view="pilot" class="on" title="The pilot in the cockpit">PILOT</button><button data-view="camera" title="The robot's OV camera, on its own display">CAMERA</button>
+      </div>
+      <p class="hint" id="demo-cam-note"></p>
+      <p class="hint" id="cockpit-note">What people in front of the robot see through its chest window. The pilot follows the torso and pelvis; the anime pilot's arms follow the robot's arms.</p>
+      <div id="demo-styles" class="demo-styles" role="listbox" aria-label="Cockpit styles"></div>
+
+      <span class="cap sec">Show <em>SD card · whole body + voice · looped on the robot</em></span>
+      <div class="row"><button id="show-play" title="The robot plays its SD show from the first movement, in a loop">▶ PLAY SHOW ON ROBOT</button><button id="show-stop" title="End the show (eases home)">STOP</button></div>
+      <div class="row"><button id="show-usb" class="primary" title="Stream all 16 movements from this PC over the USB link (the current files, no SD card needed), once, with a pause at home between them">&#9654; SEND ALL 16 TO ROBOT (USB)</button></div>
+      <div id="show-items" class="demo-routines"></div>
+      <p class="hint" id="show-note"></p>
+
+      <span class="cap sec">Routines <em>torso + pelvis only, checked in physics</em></span>
+      <label class="slider"><span>Amplitude</span><input id="demo-gain" type="range" min="20" max="100" step="5" value="100"><output>100%</output></label>
+      <label class="check"><input id="demo-voice" type="checkbox" checked> Voice cues</label>
+      <label class="check"><input id="demo-on-robot" type="checkbox" checked> Run on the robot when connected</label>
+      <div id="demo-routines" class="demo-routines"></div>
+
+      <span class="cap sec">Voice lines <em>Piper + cockpit radio / mech AI</em></span>
+      <div id="demo-lines" class="demo-lines"></div>
+      <p class="hint" id="demo-voice-note"></p>
     </section>
   </aside>
 
@@ -177,11 +235,13 @@
       <button id="play" class="play" title="Play / pause (Space)">▶</button>
       <button id="step-fwd" title="Frame forward (→)">▶▏</button>
       <button id="loop" title="Loop">⟲</button>
+      <button id="servo-toggle" class="on" title="Servo rack: dial angle of every servo over time">Servos</button>
       <input id="scrub" type="range" min="0" max="1000" value="0" aria-label="Scrub">
       <span id="clock" class="clock">00.00 / 00.00</span>
       <div class="seg small" id="speed"><button data-speed="0.25">¼</button><button data-speed="0.5">½</button><button data-speed="1" class="on">1×</button></div>
     </div>
     <canvas id="timeline" class="timeline"></canvas>
+    <canvas id="servos" class="timeline servos" title="Servo rack: every servo's dial angle over the motion (demo calibration)"></canvas>
   </section>
 
   <aside class="rail right">

@@ -1,5 +1,5 @@
 /*
- * zlink.h - ZLink v1.1 codec (pure C, no IDF, host-tested). Spec: firmware/docs/ZLINK.md (canonical).
+ * zlink.h - ZLink v1.1 (+ v1.3 DEMO, v1.4 DEMO SHOW) codec (pure C, no IDF, host-tested). Spec: firmware/docs/ZLINK.md (canonical).
  *
  * Layers:
  *   1. frame:   zlink_encode()/zlink_decode()   magic, version, type, seq, len, payload, CRC-16/CCITT-FALSE
@@ -55,10 +55,13 @@ typedef enum {
     ZLINK_DISPLAY_IMAGE = 0x73,
     ZLINK_DISPLAY_TEXT = 0x74,
     ZLINK_DISPLAY_MODE = 0x75,
+    ZLINK_DEMO = 0x78,           /* v1.3: demo build */
 } zlink_type_t;
 
 /* HELLO_ACK.fw_ver bit 15: the firmware supports the v1.1 messages. */
 #define ZLINK_FW_V11_BIT 0x8000u
+/* HELLO_ACK.fw_ver bit 14 (v1.3): demo build (DEMO messages, DISPLAY_MODE 5 cockpit). */
+#define ZLINK_FW_DEMO_BIT 0x4000u
 
 typedef enum {
     ZLINK_CMD_HOLD = 0,
@@ -83,7 +86,31 @@ typedef enum {
     ZLINK_DISPLAY_TEXT_MODE = 2,
     ZLINK_DISPLAY_CAMERA = 3,
     ZLINK_DISPLAY_STATUS = 4,
+    ZLINK_DISPLAY_COCKPIT = 5, /* v1.3, demo build only: image_id = cockpit style (0xFFFF = keep) */
 } zlink_display_mode_t;
+#define ZLINK_COCKPIT_KEEP_STYLE 0xFFFFu
+
+/* DEMO.op (v1.3) */
+typedef enum {
+    ZLINK_DEMO_STOP = 0,  /* ease back home */
+    ZLINK_DEMO_PLAY = 1,  /* a = routine id, b = flags (ZLINK_DEMO_MUTE) */
+    ZLINK_DEMO_STYLE = 2, /* a = cockpit style id (also switches the display to mode 5) */
+    ZLINK_DEMO_SAY = 3,   /* a = voice line id */
+    ZLINK_DEMO_GAIN = 4,  /* a = motion amplitude percent 0..100 */
+    ZLINK_DEMO_SHOW = 5,  /* v1.4: a = show item to start at (0xFF = first), b = flags (ZLINK_DEMO_ONCE) */
+} zlink_demo_op_t;
+#define ZLINK_DEMO_MUTE (1u << 0) /* PLAY: skip the routine's voice cues */
+#define ZLINK_DEMO_ONCE (1u << 1) /* SHOW: play the one item, then stop */
+#define ZLINK_DEMO_SHOW_FIRST 0xFFu
+/* EVENT DEMO (0x16) data[0] */
+typedef enum {
+    ZLINK_DEMO_EV_STARTED = 0, /* id = routine */
+    ZLINK_DEMO_EV_DONE = 1,    /* id = routine (one-shot reached its end) */
+    ZLINK_DEMO_EV_STOPPED = 2, /* back home */
+    ZLINK_DEMO_EV_LINE = 3,    /* id = voice line started */
+    ZLINK_DEMO_EV_STYLE = 4,   /* id = cockpit style now shown */
+    ZLINK_DEMO_EV_SHOW = 5,    /* v1.4: id = show item started */
+} zlink_demo_ev_t;
 
 /* FACE_SET.flags */
 #define ZLINK_FACE_TALKING (1u << 0)
@@ -106,6 +133,7 @@ typedef enum {
     ZLINK_EV_WAKE_WORD = 0x12,
     ZLINK_EV_FACE_SEEN = 0x13,
     ZLINK_EV_IMAGE_DONE = 0x14,
+    ZLINK_EV_DEMO = 0x16, /* v1.3: u8 what (zlink_demo_ev_t), u8 id */
 } zlink_event_kind_t;
 
 #define ZLINK_CAMERA_CHUNK_MAX 1360
@@ -307,6 +335,7 @@ typedef struct {
     uint16_t n_text;
 } zlink_display_text_t;
 typedef struct { uint8_t mode; uint16_t image_id; } zlink_display_mode_msg_t;
+typedef struct { uint8_t op, a, b; } zlink_demo_t; /* v1.3 */
 
 /* pack: write payload to p (cap bytes), set *len. unpack: parse exactly len bytes. */
 #define ZLINK_DECLARE_MSG(name)                                                                               \
@@ -335,6 +364,7 @@ ZLINK_DECLARE_MSG(face_track)
 ZLINK_DECLARE_MSG(display_image)
 ZLINK_DECLARE_MSG(display_text)
 ZLINK_DECLARE_MSG(display_mode_msg)
+ZLINK_DECLARE_MSG(demo)
 #undef ZLINK_DECLARE_MSG
 
 /* CMD data helpers */

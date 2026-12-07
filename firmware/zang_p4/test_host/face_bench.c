@@ -19,17 +19,20 @@ int main(void)
     const int reps = 20;
     double tot = 0, worst = 0, tot_bb = 0, worst_bb = 0, sum_area = 0;
     const char *worst_name = "";
-    for (int k = 0; k < GOLDEN_N_CASES; k++) {
+    for (int k = 0; k < GOLDEN_N_CASES; k++)
+    {
         face_frame_t f;
         memset(&f, 0, sizeof(f));
         memcpy(f.p, golden_cases[k].p, sizeof(f.p));
         f.blink = golden_cases[k].blink, f.wink = (uint8_t)golden_cases[k].wink;
         double t0 = now_s();
-        for (int i = 0; i < reps; i++) face_sdf_render_rgb565be(&f, (face_rect_t){0, 0, 240, 240}, px, 240);
+        for (int i = 0; i < reps; i++)
+            face_sdf_render_rgb565be(&f, (face_rect_t){0, 0, 240, 240}, px, 240);
         double full = (now_s() - t0) / reps;
         face_rect_t bb = face_sdf_bbox(&f);
         t0 = now_s();
-        for (int i = 0; i < reps; i++) face_sdf_render_rgb565be(&f, bb, px, 240);
+        for (int i = 0; i < reps; i++)
+            face_sdf_render_rgb565be(&f, bb, px, 240);
         double part = (now_s() - t0) / reps;
         tot += full, tot_bb += part;
         sum_area += (double)(bb.x1 - bb.x0) * (bb.y1 - bb.y0);

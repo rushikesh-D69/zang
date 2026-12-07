@@ -33,12 +33,22 @@ def main():
     ap.add_argument("--seed", type=int, default=42)
     ap.add_argument("--lr", type=float, default=None)
     ap.add_argument("--lr-schedule", choices=["adaptive", "fixed"], default=None)
+    ap.add_argument("--imu", choices=["on", "off"], default=None, help="IMU in the actor observation (default: the env id's)")
+    ap.add_argument("--clip", default=None, help="ZangTrack: reference clip name (march|walk|side|turn) or an .npz path")
+    ap.add_argument("--delta-action", default=None, help="ASAP delta-action model (.npz, zang_rl/delta_action.py contract)")
     ap.add_argument("--no-dr", action="store_true", help="disable domain randomisation, noise and pushes (debug only)")
     ap.add_argument("--resume", default=None, help="checkpoint .pt to initialise the actor from")
     ap.add_argument("--logdir", default=os.path.join(HERE, "logs"))
     a = ap.parse_args()
 
-    env_cfg, runner_cfg = make(a.env, nthread=a.nthread)
+    kw = {}
+    if a.imu:
+        kw["imu"] = a.imu == "on"
+    if a.clip:
+        kw["ref_path" if a.clip.endswith(".npz") else "ref_clip"] = a.clip
+    if a.delta_action:
+        kw["delta_action_path"] = a.delta_action
+    env_cfg, runner_cfg = make(a.env, nthread=a.nthread, **kw)
     if a.nworld:
         runner_cfg.nworld = a.nworld
     if a.iters:

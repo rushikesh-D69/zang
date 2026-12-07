@@ -32,7 +32,7 @@ def _env_cfg_from_run(run_dir):
     p = os.path.join(run_dir, "env_cfg.json")
     if os.path.exists(p):
         raw = json.load(open(p))
-        for k in ("task", "action_scale", "ctrl_dt", "imu_body", "imu", "gym_action_gain"):
+        for k in ("task", "action_scale", "ctrl_dt", "imu_body", "imu", "gym_action_gain", "gait_period_s", "ref_mode", "ref_clip"):
             if k in raw:
                 setattr(cfg, k, raw[k])
     return cfg
@@ -209,6 +209,7 @@ def export(ckpt: str, out_dir: str | None = None):
         "joint_lower": zm.lower.tolist(), "joint_upper": zm.upper.tolist(),
         "action_scale": cfg.action_scale, "action_output_clip": post["clip"], "action_output_gain": post["gain"],
         "ctrl_dt": cfg.ctrl_dt, "imu_body": cfg.imu_body, "mlp_macs": macs,
+        "gait_period_s": cfg.gait_period_s, "ref_mode": getattr(cfg, "ref_mode", None), "ref_clip": getattr(cfg, "ref_clip", None),
         "command_path": "target = home + action_scale * action; ZLink JOINT_TARGETS (0x10), move_ms = ctrl period",
     }
     with open(os.path.join(out_dir, "policy_meta.json"), "w") as f:

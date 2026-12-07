@@ -1,0 +1,2 @@
+# ---- Zang v0.0.1 humanoid main board (the default pin table). Loaded by `ZANG_BOARD=zang`.
+CONFIG_ZANG_BOARD_ZANG_V001=y

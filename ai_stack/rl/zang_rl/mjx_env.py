@@ -43,6 +43,7 @@ class ZangMjxEnv(Env):
         self.zm = zm = robot.build(imu_body=self.cfg.imu_body, collisions="feet", feet="box")
         m = zm.model
         self.base = core.capture_base(m)
+        self.delta = core.load_delta(self.cfg)          # ASAP delta-action model or None
         self.mx = mjx.put_model(m, impl="jax")        # pure-JAX MJX (also the default on a CUDA GPU)
         self.d0 = mjx.make_data(m, impl="jax")
         self.dt = float(m.opt.timestep)
@@ -81,8 +82,10 @@ class ZangMjxEnv(Env):
         cfg, zm, info = self.cfg, self.zm, dict(state.info)
         rng, k_obs, k_cmd, k_push, k_reset = jax.random.split(info["rng"], 5)
         a = (jnp.clip(action, -1.0, 1.0) * cfg.gym_action_gain)[None]
-        prev_action, last_action = info["last_action"], a
-        target = core.action_to_target(jnp, zm, cfg, a)
+        prev_action, last_action = info["last_action"], a                    # the policy's own output
+        a_used = a if self.delta is None else jnp.clip(
+            core.apply_delta(jnp, self.delta, state.obs["state"][None], a), -10.0, 10.0)
+        target = core.action_to_target(jnp, zm, cfg, a_used)
         prof = core.servo_profile(jnp, info["target_prev"][None], target, info["lat_sub"], self.nsub, self.dt,
                                   cfg.servo)[0]
         model = self.mx.replace(**info["dr"])
@@ -97,7 +100,7 @@ class ZangMjxEnv(Env):
 
         phase = core.advance_phase(jnp, cfg, info["phase"])
         command, cmd_timer = info["command"], info["cmd_timer"]
-        if cfg.task == "joystick":
+        if core.uses_commands(cfg):
             cmd_timer = cmd_timer - cfg.ctrl_dt
             new_cmd, new_timer = core.commands_from_uniforms(jnp, cfg, jax.random.uniform(k_cmd, (1, 5)))
             resample = cmd_timer <= 0
@@ -150,18 +153,21 @@ class ZangMjxEnv(Env):
         fields, calib, lat_sub, summary = core.dr_from_uniforms(jnp, self.base, zm, cfg,
                                                                 jax.random.uniform(k_dr, (self.n_dr,)))
         model = self.mx.replace(**fields)
-        qpos = core.init_qpos_from_uniforms(jnp, zm, cfg, jax.random.uniform(k_q, (core.init_num_uniforms(zm),)))
+        phase = jax.random.uniform(k_ph, (), minval=0.0, maxval=2 * np.pi)
+        if core.uses_commands(cfg):
+            command, timer = core.commands_from_uniforms(jnp, cfg, jax.random.uniform(k_cmd, (1, 5)))
+            command, timer = command[0], timer[0]
+        else:
+            command, timer = jnp.zeros(3), jnp.zeros(())
+        q_ref = core.ref_init_q(jnp, zm, cfg, command[None], phase[None])
+        qpos = core.init_qpos_from_uniforms(jnp, zm, cfg, jax.random.uniform(k_q, (core.init_num_uniforms(zm),)),
+                                            None if q_ref is None else q_ref[0])
         data = mjx.kinematics(model, self.d0.replace(qpos=qpos))
         qpos = qpos.at[2].add(core.SOLE_CLEARANCE - jnp.min(data.site_xpos[self.foot_sites, 2]))
         ctrl = self.d0.ctrl.at[self.act_ids].set(qpos[zm.qpos_adr] + calib)
         data = mjx.forward(model, self.d0.replace(qpos=qpos, ctrl=ctrl))
         bias, R, delay = core.sensor_episode_from_uniforms(jnp, cfg, jax.random.uniform(k_sens, (1, 7)), self.nsub,
                                                            self.dt)
-        if cfg.task == "joystick":
-            command, timer = core.commands_from_uniforms(jnp, cfg, jax.random.uniform(k_cmd, (1, 5)))
-            command, timer = command[0], timer[0]
-        else:
-            command, timer = jnp.zeros(3), jnp.zeros(())
         q_true = data.sensordata[self.q_sl]
         nj = zm.nj
         info = dict(
@@ -169,7 +175,7 @@ class ZangMjxEnv(Env):
             gyro_bias=bias[0], imu_R=R[0], qdelay=delay[0], q_hist=jnp.tile(q_true, (2 * self.nsub, 1)),
             target_prev=q_true, last_action=jnp.zeros((1, nj)), prev_action=jnp.zeros((1, nj)),
             q_read_prev=(q_true - calib)[None], command=command, cmd_timer=timer,
-            phase=jax.random.uniform(k_ph, (), minval=0.0, maxval=2 * np.pi),
+            phase=phase,
             push_timer=jax.random.uniform(k_push, (), minval=cfg.push.interval_s[0], maxval=cfg.push.interval_s[1]),
         )
         obs, info["q_read_prev"] = self._observe(data.sensordata[None], info, k_obs)

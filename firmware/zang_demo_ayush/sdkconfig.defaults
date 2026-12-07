@@ -1,0 +1,25 @@
+# ---- zang_demo_ayush defaults: ESP32-P4 on the Quad Robot Front v0.0.1 (display, audio, action).
+CONFIG_IDF_TARGET="esp32p4"
+
+# Chip revision v1.x (the Quad front board says "ESP32-P4 (revision v1.3)"). For a rev v3.x chip delete these two lines.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+
+# Flash / partitions: 16 MB (W25Q128JVSIQ)
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Console on USB-Serial-JTAG (GPIO24/25)
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# CPU / RTOS / memory (GIFs are loaded into PSRAM)
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+CONFIG_COMPILER_OPTIMIZATION_PERF=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_USE_MALLOC=y
+
+# SD card: long file names (Capsule_Reveal.gif, 14_robot_dance.wav, ...); the IDF default only opens 8.3 names
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255

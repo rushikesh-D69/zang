@@ -1,0 +1,39 @@
+# ---- Demo build overlay (loaded after sdkconfig.defaults when ZANG_PROFILE=demo; `make demo` in firmware/).
+# Build dir build_demo_<board>/ with its own sdkconfig, so the normal build is untouched. The board (pin table) comes from
+# sdkconfig.board.<BOARD> (default quad: Quad Robot Front v0.0.1).
+CONFIG_ZANG_DEMO=y
+# the show: /sdcard/zang/show (ai_stack/tools/gen_show.py), looped from power-up; anime pilot whose arms follow the robot
+CONFIG_ZANG_DEMO_SHOW_DIR="/sdcard/zang/show"
+CONFIG_ZANG_DEMO_SHOW_STYLE="anime"
+CONFIG_ZANG_DEMO_SHOW_GAP_MS=1000
+CONFIG_ZANG_DEMO_SHOW_EASE_MS=2500
+CONFIG_ZANG_DEMO_STYLE=6
+# the show's first movement says hello
+# CONFIG_ZANG_DEMO_BOOT_GREETING is not set
+# Boot centering off: the calibration is home-relative now (torque on from the studio holds the pose, then move)
+# CONFIG_ZANG_DEMO_BOOT_CENTER is not set
+CONFIG_ZANG_DEMO_BOOT_CENTER_DELAY_MS=3000
+CONFIG_ZANG_DEMO_BOOT_CENTER_MS=5000
+# (without show.txt on the SD card the autostart plays the built-in routines instead: starting sequence + loop)
+# Power-up: after the delay, torque on and the SD show (all 16 movements) in a loop, easing home between them
+CONFIG_ZANG_DEMO_AUTOSTART=y
+CONFIG_ZANG_DEMO_AUTOSTART_DELAY_MS=5000
+CONFIG_ZANG_DEMO_PLAYLIST=y
+# The robot opens its own network (laptop joins ZANG-DEMO, studio connects to 192.168.4.1); a station SSID set in
+# menuconfig or NVS is joined as well (AP + STA).
+CONFIG_ZANG_NET_SOFTAP=y
+CONFIG_ZANG_NET_AP_SSID="ZANG-DEMO"
+CONFIG_ZANG_NET_AP_PASSWORD="zangdemo"
+CONFIG_ZANG_NET_AP_CHANNEL=6
+CONFIG_ZANG_HOSTNAME="zang-demo"
+# boot straight into the cockpit (the FPS self-test takes a few seconds and flashes test patterns)
+# CONFIG_ZANG_LCD_SELF_TEST is not set
+CONFIG_ZANG_LCD_FPS=30
+# chest screen: picture flipped left-right (robot left = screen left), and turned 180 deg from the board default
+# (ROT_270): 90 + mirror = the mirrored 270 picture turned upside down
+CONFIG_ZANG_LCD_MIRROR_H=y
+CONFIG_ZANG_LCD_ROT_90=y
+# CONFIG_ZANG_LCD_ROT_270 is not set
+
+# bench bring-up: log what the servo buses see at boot (remove once the servos answer)
+# CONFIG_ZANG_SERVO_DIAG is not set

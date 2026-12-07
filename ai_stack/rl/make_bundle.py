@@ -9,6 +9,7 @@ Zip layout. The tree under Zang/ mirrors the repository, so the relative paths i
   Zang/ai_stack/config/robot.json                 joint order contract
   Zang/ai_stack/rl/zang_rl/*.py                   the task (core), the MJX env, the Gymnasium env (parity check), helpers
   Zang/ai_stack/rl/assets/servo_ds_r003g.json     servo parameters (PLACEHOLDERS until identified)
+  Zang/ai_stack/rl/assets/clip_*.npz, gait_library.npz   reference gaits for TASK track / walkref (made by `make gaits`)
   Zang/ai_stack/rl/export_policy.py, sim2sim.py   export (ONNX + C header) and sim-to-sim evaluation
   Zang/ai_stack/rl/export/p4/*                    the P4 C MLP that export_policy.py compiles to check the header
   Zang/zang_description/mjcf/{scene,zang}.xml     the robot
@@ -35,7 +36,9 @@ DEFAULT_OUT = os.path.join(RL, "zang_rl_colab_bundle.zip")
 FIXED_TIME = (2026, 1, 1, 0, 0, 0)
 
 ZANG_RL_FILES = ["__init__.py", "config.py", "core.py", "obs.py", "robot.py", "gym_env.py", "mjx_env.py",
-                 "brax_train.py"]
+                 "brax_train.py", "delta_action.py", "gaits.py"]
+# reference clips the tracking tasks read (gaits.py "Clip format"); the generator itself needs IK/ and is not run on Colab
+REF_ASSETS = ["clip_march.npz", "clip_walk.npz", "clip_side.npz", "clip_turn.npz", "gait_library.npz"]
 
 
 def collect() -> dict:
@@ -45,7 +48,8 @@ def collect() -> dict:
     rl = "Zang/ai_stack/rl/"
     for n in ZANG_RL_FILES:
         out[f"{rl}zang_rl/{n}"] = os.path.join(RL, "zang_rl", n)
-    out[f"{rl}assets/servo_ds_r003g.json"] = os.path.join(RL, "assets", "servo_ds_r003g.json")
+    for n in ["servo_ds_r003g.json"] + REF_ASSETS:
+        out[f"{rl}assets/{n}"] = os.path.join(RL, "assets", n)
     for n in ("export_policy.py", "sim2sim.py"):
         out[rl + n] = os.path.join(RL, n)
     for n in ("zang_policy.c", "zang_policy.h", "test_policy_host.c"):
@@ -116,7 +120,10 @@ def check(zip_path: str):
             "za = robot.build(collisions='all', timestep=0.001); "
             "env = gym.make('ZangStand-v0').unwrapped; "
             "assert env.observation_space.shape[0] == obs.obs_dim(False) == 50; "
-            "print('bundle OK: training model nq=%d ngeom=%d (no meshes), sim2sim model ngeom=%d, obs %d' % "
+            "tr = [gym.make(i).unwrapped for i in ('ZangTrack-v0', 'ZangWalkRef-v0')]; "
+            "assert all(t.observation_space.shape[0] == 50 and t.cfg.task == 'track' for t in tr); "
+            "assert abs(tr[0].cfg.gait_period_s - 0.72) < 1e-6; "
+            "print('bundle OK: training model nq=%d ngeom=%d (no meshes), sim2sim model ngeom=%d, obs %d, track envs built' % "
             "(zm.model.nq, n_geom, za.model.ngeom, env.observation_space.shape[0]))")
         subprocess.run([sys.executable, "-I", "-c", code, rl], cwd=tmp, check=True)
 

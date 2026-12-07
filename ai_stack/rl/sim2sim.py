@@ -19,6 +19,7 @@ import argparse
 import collections
 import json
 import os
+import sys
 import time
 
 import mujoco
@@ -98,7 +99,9 @@ def run_config(name, policy, a, sv, nz):
             dq = (q_read - q_prev_read) / a.ctrl_dt
             q_prev_read = q_read
             imu = (gyro, grav) if a.imu else (None, None)
-            if a.walk and np.linalg.norm(a.command) > 1e-6:        # same as core.cmd_phase: command + gait clock
+            if a.walk and a.clip_mode:                              # ZangTrack: one clip, always playing, no command
+                cmd, ph = np.zeros(3), np.array([np.sin(phase), np.cos(phase)])
+            elif a.walk and np.linalg.norm(a.command) > 1e-6:      # same as core.cmd_phase: command + gait clock
                 cmd, ph = np.asarray(a.command, float), np.array([np.sin(phase), np.cos(phase)])
             else:
                 cmd, ph = np.zeros(3), np.zeros(2)
@@ -190,7 +193,11 @@ def parse(argv=None):
         a.imu = a.policy != "home" and os.path.exists(meta) and json.load(open(meta)).get("imu", False)
     else:
         a.imu = a.imu == "on"
-    a.walk = a.policy != "home" and os.path.exists(meta) and json.load(open(meta)).get("task") == "joystick"
+    m = json.load(open(meta)) if a.policy != "home" and os.path.exists(meta) else {}
+    a.walk = m.get("task") in ("joystick", "track")
+    a.clip_mode = m.get("task") == "track" and m.get("ref_mode") == "clip"
+    if m.get("task") == "track" and m.get("gait_period_s") and "--gait-period" not in (argv if argv is not None else sys.argv):
+        a.gait_period = float(m["gait_period_s"])               # the clip's period, not the joystick's 0.6 s
     return a
 
 

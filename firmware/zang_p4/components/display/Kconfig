@@ -38,6 +38,29 @@ menu "Zang display (SPI TFT)"
         bool "Panel is BGR"
         default y if ZANG_LCD_ILI9341 || ZANG_LCD_GC9A01
         default n
+    choice ZANG_LCD_ROTATION
+        prompt "Picture rotation (the panel's native orientation is 0)"
+        default ZANG_LCD_ROT_270 if ZANG_BOARD_QUAD_FRONT
+        default ZANG_LCD_ROT_0
+        help
+            Turns the whole picture with the controller's MADCTL (swap / mirror), at no cost. Needs a square panel for 90 and
+            270. The Quad Robot Front's panel sits turned 90 degrees clockwise on the PCB: its picture must be turned
+            90 degrees anticlockwise.
+        config ZANG_LCD_ROT_0
+            bool "0 (native)"
+        config ZANG_LCD_ROT_90
+            bool "90 degrees anticlockwise"
+        config ZANG_LCD_ROT_180
+            bool "180 degrees"
+        config ZANG_LCD_ROT_270
+            bool "90 degrees clockwise (270 anticlockwise)"
+    endchoice
+    config ZANG_LCD_MIRROR_H
+        bool "Mirror the picture left-right (after the rotation)"
+        default n
+        help
+            Toggles the controller's column order (MADCTL MX). With or without the 90/270 row-column swap, the
+            column order is what runs horizontally on the screen, so this always flips the shown picture left-right.
     config ZANG_LCD_X_GAP
         int "X offset into controller RAM"
         default 0

@@ -1,5 +1,16 @@
 menu "Zang board pins"
-    comment "Defaults = Zang board v0.0.1 schematic (docs/PINOUT.md, docs/HARDWARE_REVIEW.md). -1 = not wired."
+    choice ZANG_BOARD
+        prompt "Board"
+        default ZANG_BOARD_ZANG_V001
+        help
+            Selects the default pin table. Any pin can still be overridden below. Build a board with
+            `make demo BOARD=quad|zang` (firmware/Makefile) or through the sdkconfig.board.* overlays.
+        config ZANG_BOARD_ZANG_V001
+            bool "Zang v0.0.1 (humanoid main board: serial servo bus on GPIO47/48 by rework wire)"
+        config ZANG_BOARD_QUAD_FRONT
+            bool "Quad Robot Front v0.0.1 (stacked front board: camera, display, mics, speaker, SD, PWM header JP1)"
+    endchoice
+    comment "Defaults per board: docs/PINOUT.md, docs/HARDWARE_REVIEW.md (Zang), docs/QUAD_FRONT.md (Quad front). -1 = not wired."
     rsource "Kconfig.pins"
 
     menu "Pin polarity and bus options"
@@ -15,7 +26,8 @@ menu "Zang board pins"
             help
                 v0.0.1 drives the AO3401A P-MOSFET gate: backlight is ON when the pin is LOW.
         config ZANG_VBAT_DIVIDER_X1000
-            int "Battery divider ratio x1000 (v0.0.1: 20k/10k = 3.000)"
+            int "Battery divider ratio x1000 (Zang v0.0.1: 20k/10k = 3.000; Quad front: unknown, 1.000 = the pin voltage)"
+            default 1000 if ZANG_BOARD_QUAD_FRONT
             default 3000
         config ZANG_I2C_PORT
             int "Shared I2C controller number"

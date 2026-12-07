@@ -1,0 +1,30 @@
+menu "Ayush action (DS-R003G serial bus servos on JP1)"
+    config AYUSH_SERVOS
+        bool "Drive the servos (off = the actions only run in software)"
+        default y
+    config AYUSH_ACTION_PERIOD_MS
+        int "Control period (ms)"
+        range 10 100
+        default 20
+    config AYUSH_SERVO_BAUD
+        int "Servo bus baud rate"
+        default 115200
+    config AYUSH_SERVO_ARMS_GPIO
+        int "Arms bus GPIO (IDs 10..15; PWM_3 on JP1)"
+        default 51
+    config AYUSH_SERVO_ARMS_UART
+        int "Arms bus UART"
+        default 1
+    config AYUSH_SERVO_LEGS_GPIO
+        int "Waist + legs bus GPIO (IDs 1..9; PWM_7 on JP1)"
+        default 1
+    config AYUSH_SERVO_LEGS_UART
+        int "Waist + legs bus UART"
+        default 3
+    config AYUSH_SERVO_REPLY_TIMEOUT_MS
+        int "Position read timeout (ms)"
+        default 10
+    config AYUSH_SERVO_BOOT_MS
+        int "Wait for the servos to boot before reading them (ms)"
+        default 1000
+endmenu

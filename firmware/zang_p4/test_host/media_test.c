@@ -6,12 +6,14 @@
 #include "img_asm.h"
 
 static int fails;
-#define CHECK(c)                                                              \
-    do {                                                                      \
-        if (!(c)) {                                                           \
-            printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);             \
-            fails++;                                                          \
-        }                                                                     \
+#define CHECK(c)                                                                                                       \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(c))                                                                                                      \
+        {                                                                                                              \
+            printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);                                                      \
+            fails++;                                                                                                   \
+        }                                                                                                              \
     } while (0)
 
 static void test_wrap(void)
@@ -42,12 +44,15 @@ static void test_text_block(void)
     int nl = canvas_text_block(&c, "Hello Zang", 10, 2, 0xFFFF, 0x0000);
     CHECK(nl == 1 && c.has_dirty && c.dx0 == 0 && c.dy0 == 0 && c.dx1 == 239 && c.dy1 == 239);
     int lit = 0;
-    for (int i = 0; i < 240 * 240; i++) lit += c.px[i] == 0xFFFF;
+    for (int i = 0; i < 240 * 240; i++)
+        lit += c.px[i] == 0xFFFF;
     CHECK(lit > 100);
     /* the text is vertically centred: no lit pixel in the top or bottom 80 rows */
     int outside = 0;
-    for (int y = 0; y < 240; y++) {
-        for (int x = 0; x < 240; x++) {
+    for (int y = 0; y < 240; y++)
+    {
+        for (int x = 0; x < 240; x++)
+        {
             if ((y < 80 || y >= 160) && c.px[y * 240 + x] == 0xFFFF) outside++;
         }
     }
@@ -62,7 +67,8 @@ static void test_text_block(void)
     memset(c.px, 0, 240 * 240 * 2);
     canvas_text(&c, 0, 0, 1, "I", 0x1234, 0x0000);
     int found = 0;
-    for (int i = 0; i < 64; i++) found += c.px[(i / 8) * 240 + (i % 8)] == 0x3412;
+    for (int i = 0; i < 64; i++)
+        found += c.px[(i / 8) * 240 + (i % 8)] == 0x3412;
     CHECK(found > 5);
     free(c.px);
 }
@@ -71,8 +77,10 @@ static void test_scale(void)
 {
     /* 4x2 source with distinct values, stride 8 (decoder rows are padded) */
     uint16_t src[2 * 8];
-    for (int y = 0; y < 2; y++) {
-        for (int x = 0; x < 8; x++) src[y * 8 + x] = (uint16_t)(0x0100 * (y + 1) + x + 1);
+    for (int y = 0; y < 2; y++)
+    {
+        for (int x = 0; x < 8; x++)
+            src[y * 8 + x] = (uint16_t)(0x0100 * (y + 1) + x + 1);
     }
     uint16_t dst[8 * 8];
     /* stretch 4x2 -> 8x8: each source pixel becomes 2 columns, 4 rows */
@@ -87,35 +95,48 @@ static void test_scale(void)
     /* cover: 4x2 into 8x8 -> crop the sides to the centre 2x2, fill the whole square */
     img_scale_to_panel(src, 4, 2, 8, dst, 8, 8, IMG_COVER, 0xF800);
     int bars = 0;
-    for (int i = 0; i < 64; i++) bars += dst[i] == rgb565_swap(0xF800);
+    for (int i = 0; i < 64; i++)
+        bars += dst[i] == rgb565_swap(0xF800);
     CHECK(bars == 0);
     CHECK(dst[0] == rgb565_swap(0x0102) && dst[7] == rgb565_swap(0x0103) && dst[7 * 8] == rgb565_swap(0x0202));
     /* identity 240x240 */
     uint16_t *a = malloc(240 * 240 * 2), *b = malloc(240 * 240 * 2);
-    for (int i = 0; i < 240 * 240; i++) a[i] = (uint16_t)(i * 7);
+    for (int i = 0; i < 240 * 240; i++)
+        a[i] = (uint16_t)(i * 7);
     img_scale_to_panel(a, 240, 240, 240, b, 240, 240, IMG_FIT, 0);
     int same = 1;
-    for (int i = 0; i < 240 * 240; i++) same &= b[i] == rgb565_swap(a[i]);
+    for (int i = 0; i < 240 * 240; i++)
+        same &= b[i] == rgb565_swap(a[i]);
     CHECK(same);
     /* 320x240 camera frame, cover: no bars */
     uint16_t *cam = calloc(320 * 240, 2);
     img_scale_to_panel(cam, 320, 240, 320, b, 240, 240, IMG_COVER, 0x1111);
     int bar = 0;
-    for (int i = 0; i < 240 * 240; i++) bar += b[i] == rgb565_swap(0x1111);
+    for (int i = 0; i < 240 * 240; i++)
+        bar += b[i] == rgb565_swap(0x1111);
     CHECK(bar == 0);
     free(a), free(b), free(cam);
 }
 
 static int allocs, frees;
-static void *t_alloc(size_t n) { allocs++; return malloc(n); }
-static void t_free(void *p) { frees++; free(p); }
+static void *t_alloc(size_t n)
+{
+    allocs++;
+    return malloc(n);
+}
+static void t_free(void *p)
+{
+    frees++;
+    free(p);
+}
 
 static void test_asm(void)
 {
     img_asm_t a;
     img_asm_init(&a, t_alloc, t_free, 1000);
     uint8_t src[600];
-    for (int i = 0; i < 600; i++) src[i] = (uint8_t)(i * 3);
+    for (int i = 0; i < 600; i++)
+        src[i] = (uint8_t)(i * 3);
     /* in order */
     CHECK(img_asm_feed(&a, 5, 1, 3, 600, 0, src, 250) == IMG_ASM_MORE);
     CHECK(img_asm_feed(&a, 5, 1, 3, 600, 250, src + 250, 250) == IMG_ASM_MORE);

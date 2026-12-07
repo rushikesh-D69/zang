@@ -1,0 +1,15 @@
+# ---- Demo build overlay for the C2 (loaded after sdkconfig.defaults.zang when ZANG_PROFILE=demo; `make demo`).
+# The demo P4 runs a soft-AP (ZANG-DEMO) through this co-processor, alone or next to a station link. The slave
+# itself stays ESP-Hosted; this overlay pins the radio features the demo depends on, so trimming the base config can
+# never silently break the demo network.
+CONFIG_ESP_HOSTED_CP_WIFI=y
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
+CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=y
+CONFIG_ESP_HOSTED_WIFI_TX_RETRY_ENABLED=y
+# BT sharing off: no BLE coexistence slots stealing airtime from the demo link
+# CONFIG_ESP_HOSTED_CP_BT is not set
+# CONFIG_BT_ENABLED is not set
+# The C2's UART0 carries ESP-Hosted frames, and ESP-Hosted's UART framing has no resync marker: any stray byte on the line
+# misaligns the P4's reader for good ("H_UART_DRV: invalid offset in header" in a loop). Keep the 2nd-stage bootloader silent.
+# (The ROM prints its own short banner at 115200 before it, which cannot be switched off without burning an eFuse.)
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y

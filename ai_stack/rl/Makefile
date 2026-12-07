@@ -4,7 +4,11 @@ BASE    := /home/rushikesh/ZingAIStack/.venv-playground/lib/python3.12/site-pack
 RUN     ?= $(lastword $(sort $(wildcard logs/ZangStand/*/)))
 CKPT    ?= $(lastword $(sort $(wildcard $(RUN)model_*.pt)))
 
-.PHONY: help setup check check-gym smoke train-stand train-stand-imu train-joystick train-sb3 export sim2sim bundle tensorboard
+IMU     ?= 1                     # train-march / train-walk: 1 = IMU observation (target configuration), 0 = IMU-free (hardware v0.0.1)
+IMUFLAG := $(if $(filter 0,$(IMU)),off,on)
+CLIP    ?= march                 # train-track: march | walk | side | turn
+
+.PHONY: help setup check check-gym smoke smoke-track train-stand train-stand-imu train-joystick train-march train-walk train-track gaits validate-gaits gait-preview test-parity train-sb3 export sim2sim bundle tensorboard
 
 help:  ## list targets
 	@grep -E '^[a-z0-9-]+:.*##' $(MAKEFILE_LIST) | sed 's/:.*## /\t/'
@@ -32,6 +36,31 @@ train-stand-imu:  ## same with an IMU in the observation (future board revision)
 
 train-joystick:  ## velocity-tracking walk, initialised from a stand policy: make train-joystick CKPT=...
 	$(PY) train.py --env ZangJoystick $(if $(CKPT),--resume $(CKPT))
+
+train-march:  ## imitate the stepping-in-place clip (ZangTrack), IMU=1 default: make train-march IMU=0 for the IMU-free layout
+	$(PY) train.py --env ZangTrack --clip march --imu $(IMUFLAG)
+
+train-walk:  ## velocity-commanded walk / side-step / turn by gait imitation (ZangWalkRef), IMU=1 default
+	$(PY) train.py --env ZangWalkRef --imu $(IMUFLAG)
+
+train-track:  ## imitate any gait clip: make train-track CLIP=walk|side|turn|march (or CLIP=path/to/clip.npz)
+	$(PY) train.py --env ZangTrack --clip $(CLIP) --imu $(IMUFLAG)
+
+gaits:  ## regenerate assets/clip_*.npz and assets/gait_library.npz from IK/zang_ik.py (about 3 min)
+	$(PY) -m zang_rl.gaits build
+
+validate-gaits:  ## open-loop CPU MuJoCo validation of every gait -> assets/gait_validation.json (about 5 min)
+	$(PY) -m zang_rl.gaits validate
+
+gait-preview:  ## studio replay JSON of a gait: make gait-preview GAIT=walk ARGS="--vx 0.05 --rollout"
+	$(PY) gait_preview.py --gait $(or $(GAIT),march) $(ARGS) --json
+
+test-parity:  ## numpy vs jax maths, obs/action layouts of all backends, reference + delta-action checks
+	$(PY) tests/test_backend_parity.py
+
+smoke-track:  ## 5-iteration ZangTrack and ZangWalkRef training + export (~2 min)
+	$(PY) train.py --env ZangTrack --clip march --imu on --iters 5 --nworld 16 --steps-per-env 24
+	$(PY) train.py --env ZangWalkRef --imu on --iters 5 --nworld 16 --steps-per-env 24
 
 train-sb3:  ## SB3 PPO on the Gymnasium env ZangStand-v0 (4 subprocess workers, ~2.8 GB RAM)
 	$(PY) train_sb3.py --env ZangStand-v0 --steps 5000000 --n-envs 4

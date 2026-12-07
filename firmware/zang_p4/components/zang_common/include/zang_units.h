@@ -7,7 +7,10 @@
 #define ZANG_PI_F 3.14159265358979f
 
 /* ZLink joint angles are int16 centidegrees in the model joint frame. */
-static inline float zang_cdeg_to_rad(int16_t cdeg) { return (float)cdeg * (ZANG_PI_F / 18000.0f); }
+static inline float zang_cdeg_to_rad(int16_t cdeg)
+{
+    return (float)cdeg * (ZANG_PI_F / 18000.0f);
+}
 
 static inline int16_t zang_rad_to_cdeg(float rad)
 {

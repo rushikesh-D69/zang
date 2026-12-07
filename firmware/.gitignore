@@ -1,4 +1,7 @@
 build/
+build_demo/
+build_demo_*/
+build_c2dl/
 managed_components/
 sdkconfig
 sdkconfig.old

@@ -14,13 +14,23 @@ API (JSON unless noted)
   POST /api/llm         {prompt, history}                                -> {reply, text, vad}
   POST /api/export      {id, name}    out/NAME.zact (+ NAME.mp3)
   GET  /api/file?path=out/...         exported / generated audio
-  POST /api/robot/connect {host, port} | play {id} | hold | estop | torque | home | pose {q}
+  GET  /api/ports                  USB serial ports that could be a robot (Espressif first)
+  POST /api/robot/connect {host, port}   host = IP / name (Wi-Fi) or "serial:/dev/ttyACM0" (USB cable) | play {id} | hold | estop | torque | home | pose {q}
   GET  /api/robot/state            (+ v1.1 tail: buffered_ms, stream_pos_ms, display_mode, emotion)
   GET  /api/faces                  face library (config/faces.json)
   GET  /api/policies[?refresh]     every RL run on disk: settings, curves, tests (rl/runs_index.py)
   POST /api/policies/replay {run, push, seconds, seed, config, vx}   one rollout as viewer body poses (rl/replay_policy.py)
+  GET  /api/system_events          system events (screen + voice + face) and the generated voice files
+  POST /api/display/sysevent {event, silent}   run a system event on the robot (ZLink v1.2 SYS_EVENT)
+  POST /api/face/reference {emotion, params, size, blink}   Python reference render, raw RGB (port checks)
   POST /api/display/face|params|text|image|mode|brightness   chest TFT (preview always, sent when connected)
   POST /api/robot/camera {on, fps, size, quality | snapshot}   GET /api/robot/camera.jpg  latest frame
+  GET  /api/demo                   demo build: config/demo.json, rendered voice files, the 8x8 font of the cockpit
+  POST /api/demo/preview {routine, gain, physics}   a routine as a motion result (+ its voice cues mixed in)
+  POST /api/demo/play {routine, mute} | stop | style {style} | say {line} | gain {percent}   ZLink v1.3 DEMO
+  GET  /api/show                   the SD show (out/sdcard/zang/show/index.json, tools/gen_show.py)
+  POST /api/show/preview {item}    that movement's .zact (exactly what the robot plays) + its voice, as a motion result
+  POST /api/demo/show {item, once} ZLink v1.4 DEMO SHOW: the robot plays its SD show from item (looping unless once)
 """
 import argparse
 import io
@@ -59,6 +69,7 @@ class Studio:
         self.lock = threading.Lock()
         self.results = {}
         self.link = None
+        self.show_run = None          # USB show streaming: {"stop": Event, "item": i, "n": n, "error": str}
         self._mesh_cache = {}
         os.makedirs(paths.OUT, exist_ok=True)
 
@@ -78,10 +89,19 @@ class Studio:
             r.kinematics(r.home)
             support = r.support(r.d)
             window = display_window(r)
+        from .. import demo as demo_mod
+        dcfg = demo_mod.load()
+        with open(paths.config("robot.json"), encoding="utf-8") as fh:
+            ids = {j["name"]: j["servo_id"] for j in json.load(fh)["joints"]}
+        dlo, dhi = demo_mod.calib_limits(dcfg, r.names)
+        cal = dcfg["calibration"]["joints"]
         return {
             "display": window, "support": np.round(support, 5).tolist(),
+            # demo = the demo build's servo calibration (demo.json): dial = s0 + sign * deg(q), window lo..hi (rad)
             "joints": [{"name": n, "lower": float(r.lower[i]), "upper": float(r.upper[i]), "home": float(r.home[i]),
-                        "group": r.group[i]} for i, n in enumerate(r.names)],
+                        "group": r.group[i], "servo_id": ids[n],
+                        "demo": {"s0": cal[n]["s0"], "sign": cal[n]["sign"], "lo": float(dlo[i]), "hi": float(dhi[i])}}
+                       for i, n in enumerate(r.names)],
             "anat": {"names": ANAT, "lo": r.anat_lo.tolist(), "hi": r.anat_hi.tolist()},
             "bodies": [m.body(b).name for b in range(m.nbody)],
             "geoms": geoms, "home_bodies": home.round(6).tolist(), "fps": 50,
@@ -128,7 +148,7 @@ class Studio:
                "anat": r4(res["anat"], 2), "bodies": r4(bodies, 5), "events": _jsonable(res["events"]),
                "words": _jsonable(res.get("words", [])), "safety": _jsonable(res["safety"]),
                "physics": _jsonable(res["physics"]), "params": _jsonable(res.get("params")),
-               "face": _jsonable(res.get("face", []))}
+               "face": _jsonable(res.get("face", [])), "gaze": _jsonable(res.get("gaze", []))}
         if sim is not None:
             out["sim"] = {"tilt": r4(sim["tilt"], 2), "margin": r4(sim["margin"], 1),
                           "load_pct": r4(sim["load"].max(1) * 100, 1), "cop": r4(sim["cop"] * 1000, 1)}
@@ -195,25 +215,119 @@ class Studio:
         if action == "connect":
             if self.link:
                 self.link.close()
-            self.link = RobotLink(b.get("host", "127.0.0.1"), int(b.get("port", 4210)))
-            info = self.link.connect()
-            return {"info": info, "rtt_ms": self.link.rtt_ms}
+            link = RobotLink(b.get("host", "127.0.0.1"), int(b.get("port", 4210)))
+            try:
+                info = link.connect()
+            except Exception:
+                link.close()
+                self.link = None
+                raise
+            self.link = link
+            return {"info": info, "rtt_ms": link.rtt_ms, "transport": link.transport, "target": link.addr[0]}
         if self.link is None:
             raise RuntimeError("not connected")
+        if action not in ("show_stream", "pose"):
+            self._show_halt()       # any other robot command ends a running USB show
+        if action == "show_stream":
+            return self.show_stream(b)
+        if action == "show_stop":
+            return {"ok": True}
         if action == "play":
             res = self.results[b["id"]]
-            self.link.play(np.asarray(res["t"]) - res["t"][0], res["q"], face=res.get("face"))
+            self.link.play(np.asarray(res["t"]) - res["t"][0], res["q"], face=res.get("face"), gaze=res.get("gaze"))
         elif action == "hold":
-            self.link.hold()
+            self._cmd_ack(self.link.hold(), "HOLD")
         elif action == "estop":
-            self.link.estop()
+            self.link.estop()           # never waits: the robot cuts servo power first
         elif action == "torque":
-            self.link.torque_on()
+            # no range checks (user request): the calibration is home-relative, torque holds the pose the robot is in
+            self._cmd_ack(self.link.torque_on(), "TORQUE_ON", timeout=3.0)   # the robot reads all 15 servos first
         elif action == "home":
-            self.link.go_home(1500)
+            self._need_torque("home")
+            self._cmd_ack(self.link.go_home(1500), "GO_HOME")
         elif action == "pose":
+            self._need_torque("pose")   # JOINT_TARGETS has no ACK: without torque the robot drops it silently
             self.link.targets(np.asarray(b["q"], float), int(b.get("move_ms", 300)))
         return {"ok": True}
+
+    # ---- the 16 show movements streamed over the link (no SD card needed: the PC's current .zact files) ------------
+    def _show_halt(self):
+        run, self.show_run = self.show_run, None
+        if run:
+            run["stop"].set()
+            if self.link:
+                self.link.stop_play()
+
+    def show_stream(self, b):
+        """Play every show movement (out/sdcard/zang/show, the files tools/gen_show.py wrote) on the robot as motion
+        streams, one after the other with a pause at home between them; from item `from` (default 0), once."""
+        from ..motion.export import read_zact
+        self._need_torque("show")
+        self._show_halt()
+        items = self.show_index()["items"][int(b.get("from", 0)):]
+        if not items:
+            raise RuntimeError("no show files: run `make show` (tools/gen_show.py)")
+        d = os.path.join(paths.OUT, "sdcard", "zang", "show")
+        gap = float(b.get("gap_s", 1.0))
+        run = self.show_run = {"stop": threading.Event(), "item": None, "n": len(items), "error": None, "done": False}
+
+        def worker():
+            try:
+                for it in items:
+                    if run["stop"].is_set():
+                        return
+                    z = read_zact(os.path.join(d, it["file"]))
+                    run["item"] = it["item"]
+                    self.link.play(np.asarray(z["t"]) - z["t"][0], z["q"], block=True)   # each starts and ends at home
+                    if run["stop"].wait(gap):
+                        return
+                run["done"] = True
+            except Exception as e:      # link lost, ...
+                run["error"] = f"{type(e).__name__}: {e}"
+
+        threading.Thread(target=worker, daemon=True, name="show-usb").start()
+        return {"ok": True, "items": len(items)}
+
+    _CMD_WHY = {1: "invalid state (torque off, e-stopped, or a joint outside its window: see the firmware log)",
+                2: "invalid argument", 3: "not found", 4: "not supported by this firmware", 5: "failed (servo read / bus error)"}
+
+    def _cmd_ack(self, seq, what, timeout=1.0):
+        st = self.link.ack(seq, timeout)
+        if st is None:
+            raise RuntimeError(f"{what}: no answer from the robot within {timeout:.1f} s (link down?)")
+        if st != 0:
+            raise RuntimeError(f"robot refused {what}: {self._CMD_WHY.get(st, f'status {st}')}")
+
+    def _need_torque(self, what):
+        s = self.link.state
+        if s is None:
+            raise RuntimeError(f"{what}: no state from the robot yet (link just opened?)")
+        if s.flag("estop"):
+            raise RuntimeError(f"{what}: the robot is E-STOPPED. Press Torque to re-arm")
+        if not s.flag("torque_on"):
+            raise RuntimeError(f"{what}: torque is OFF, so the robot ignores targets. Press Torque first (Device tab)")
+
+    def out_of_window(self, tol_deg=3.0):
+        """Joints whose MEASURED angle lies outside the demo window (demo.json calibration), as text lines."""
+        from .. import demo as demo_mod
+        s = self.link.state if self.link else None
+        if s is None:
+            return []
+        cfg = demo_mod.load()
+        lo, hi = demo_mod.calib_limits(cfg, self.r.names)
+        out = []
+        for i, n in enumerate(self.r.names):
+            q = float(np.degrees(s.q_meas[i]))
+            if not np.isfinite(q):
+                out.append(f"{n} (ID {i + 1}): NOT ANSWERING (check its cable / the chain after it)")
+                continue
+            a, z = np.degrees(lo[i]), np.degrees(hi[i])
+            if q < a - tol_deg or q > z + tol_deg:
+                c = cfg["calibration"]["joints"][n]
+                dial = c["s0"] + c["sign"] * q
+                d_lo, d_hi = sorted((c["s0"] + c["sign"] * a, c["s0"] + c["sign"] * z))
+                out.append(f"{n} (ID {i + 1}): dial {dial:.1f} deg, window {d_lo:.0f}..{d_hi:.0f}")
+        return out
 
     # ---- chest display (works without a robot: the studio previews; with one, it is sent too) ----------------------
     def display(self, action, b):
@@ -246,6 +360,14 @@ class Studio:
         elif action == "mode":
             if sent:
                 self.link.display_mode(int(b.get("mode", 0)), int(b.get("image_id", 0)))
+        elif action == "sysevent":   # system event (screen + voice + face) on the robot; the studio previews it itself
+            cfg = json.load(open(paths.config("system_events.json"), encoding="utf-8"))
+            names = [e["name"] for e in cfg["events"]]
+            ev = b.get("event")
+            eid = names.index(ev) if isinstance(ev, str) else int(ev)
+            if sent:
+                from ..link import zlink as Z
+                self.link._send(Z.SYS_EVENT, Z.sys_event(eid, bool(b.get("silent")), True))
         elif action == "brightness":
             if sent:
                 self.link.set_brightness(int(b.get("percent", 80)))
@@ -320,17 +442,160 @@ class Studio:
                              "label": label}
         return res
 
+    # ---- demo build (config/demo.json, ZLink v1.3) -----------------------------------------------------------------
+    @property
+    def demo_engine(self):
+        if getattr(self, "_demo", None) is None:
+            from ..demo import Demo
+            self._demo = Demo(self.r.names, self.r.home)
+        return self._demo
+
+    def demo_info(self):
+        import re
+        d = self.demo_engine
+        vdir = os.path.join(paths.OUT, "sdcard", "zang", "demo")
+        voices = {ln["name"]: (f"/api/file?path=out/sdcard/zang/demo/{ln['name']}.wav"
+                               if os.path.exists(os.path.join(vdir, ln["name"] + ".wav")) else None) for ln in d.lines}
+        font_h = os.path.join(os.path.dirname(paths.ROOT), "firmware", "zang_p4", "components", "display", "font8x8_tr.h")
+        rows = re.findall(r"\{((?:\s*0x[0-9A-Fa-f]{2},?){8})\s*\}", open(font_h).read())
+        font = [[int(x, 16) for x in re.findall(r"0x[0-9A-Fa-f]{2}", r)] for r in rows][:128]
+        return {"config": d.cfg, "voices": voices, "font": font, "joints": self.r.names, "home": self.r.home.tolist()}
+
+    def demo_preview(self, b):
+        """A routine played through the same engine as the robot, from rest, then eased home: viewer result format,
+        with the safety report, the physics twin (optional) and the voice cues mixed into one audio track."""
+        from ..sim.twin import report
+        d = self.demo_engine
+        rid = d.routine_id(b.get("routine", 0))
+        gain = min(1.0, max(0.0, float(b.get("gain", 1.0))))
+        T, Q, CH, cues = d.trajectory(rid, gain=gain, loops=int(b.get("loops", 1)))
+        with self.lock:
+            safety = self.comp.safety.check(Q, 50)
+            sim = rep = None
+            if b.get("physics", True):
+                sim = self.comp.twin.simulate(Q, 50)
+                rep = report(self.comp.twin, sim)
+                rep["attempt"] = 1
+            anat = self.r.q_to_anat(Q)
+        # the demo moves the pelvis on purpose: judge speed against the joint-group limits (robot.json), not the
+        # co-speech leg cap (motion.json leg_cospeech, meant for gestures while talking)
+        ratio = float((np.abs(np.diff(Q, axis=0)) * 50 / self.r.vmax).max())
+        safety["max_speed_ratio"] = round(ratio, 2)
+        safety["speed_limits"] = "joint groups"
+        safety["pass"] = (safety["collision_frames"] == 0 and safety["balance_frames_below"] == 0 and ratio <= 1.05
+                          and safety["joint_limit_frames"] == 0)
+        res = {"t": T, "q": Q, "anat": anat, "safety": safety, "physics": rep, "sim": sim, "words": [],
+               "events": [{"type": "semantic", "t": t, "gesture": name, "variant": None, "word": ""} for t, name in cues]}
+        if not b.get("mute"):
+            vdir = os.path.join(paths.OUT, "sdcard", "zang", "demo")
+            sr, track = 16000, np.zeros(int((T[-1] + 6.0) * 16000), np.float32)
+            have = False
+            for t, name in cues:
+                f = os.path.join(vdir, name + ".wav")
+                if not os.path.exists(f):
+                    continue
+                with wave.open(f) as w:
+                    x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
+                i0 = int(t * sr)
+                track[i0:i0 + len(x)] += x[:len(track) - i0]
+                have = True
+            if have:
+                track = track[:max(int(T[-1] * sr), int(np.flatnonzero(np.abs(track) > 1e-4)[-1]) + 1)]
+                res["audio_offset"] = 0.0
+                out = self._store(res, {"audio": track, "sr": sr}, f"demo {d.routines[rid]['title']}")
+                out["demo"] = {"routine": rid, "channels": np.round(CH, 3).tolist()}
+                return out
+        out = self._store(res, None, f"demo {d.routines[rid]['title']}")
+        out["demo"] = {"routine": rid, "channels": np.round(CH, 3).tolist()}
+        return out
+
+    def show_index(self):
+        f = os.path.join(paths.OUT, "sdcard", "zang", "show", "index.json")
+        if not os.path.exists(f):
+            return {"items": [], "style": "anime", "note": "no show yet: run `make show` (tools/gen_show.py)"}
+        idx = json.load(open(f, encoding="utf-8"))
+        for it in idx["items"]:
+            it["audio_url"] = f"/api/file?path=out/sdcard/zang/show/{it['audio']}" if it.get("audio") else None
+        return idx
+
+    def show_preview(self, b):
+        """A show movement read back from its .zact (the file the robot plays), with its voice line: viewer result."""
+        from ..motion.export import read_zact
+        from ..sim.twin import report
+        idx = self.show_index()["items"]
+        it = idx[int(b.get("item", 0))]
+        d = os.path.join(paths.OUT, "sdcard", "zang", "show")
+        z = read_zact(os.path.join(d, it["file"]))
+        T, Q = np.asarray(z["t"], float), np.asarray(z["q"], float)
+        with self.lock:
+            safety = self.comp.safety.check(Q, 50)
+            sim = rep = None
+            if b.get("physics", True):
+                sim = self.comp.twin.simulate(Q, 50)
+                rep = report(self.comp.twin, sim)
+                rep["attempt"] = 1
+            anat = self.r.q_to_anat(Q)
+        ratio = float((np.abs(np.diff(Q, axis=0)) * 50 / self.r.vmax).max())
+        safety["max_speed_ratio"] = round(ratio, 2)
+        safety["speed_limits"] = "joint groups"
+        safety["pass"] = (safety["collision_frames"] == 0 and safety["balance_frames_below"] == 0 and ratio <= 1.05
+                          and safety["joint_limit_frames"] == 0)
+        res = {"t": T, "q": Q, "anat": anat, "safety": safety, "physics": rep, "sim": sim, "words": [], "events": []}
+        speech = None
+        if z["audio"] and os.path.exists(os.path.join(d, z["audio"])):
+            with wave.open(os.path.join(d, z["audio"])) as w:
+                sr = w.getframerate()
+                x = np.frombuffer(w.readframes(w.getnframes()), "<i2").astype(np.float32) / 32768
+            res["audio_offset"] = 0.0
+            speech = {"audio": x, "sr": sr}
+        out = self._store(res, speech, f"show {it['title']}")
+        out["show"] = {"item": it["item"], "title": it["title"]}
+        return out
+
+    def demo(self, action, b):
+        from ..link import zlink as Z
+        if self.link is None:
+            return {"sent": False}
+        st = None
+        if action == "show":
+            item = b.get("item")
+            st = self.link.demo_show(None if item is None else int(item), bool(b.get("once")))
+        elif action == "play":
+            st = self.link.demo_play(self.demo_engine.routine_id(b.get("routine", 0)), bool(b.get("mute")))
+        elif action == "stop":
+            st = self.link.demo_stop()
+        elif action == "style":
+            st = self.link.demo_style(int(b["style"]))
+        elif action == "say":
+            ln = b.get("line")
+            st = self.link.demo_say(self.demo_engine.line_idx[ln] if isinstance(ln, str) else int(ln))
+        elif action == "gain":
+            st = self.link.demo_gain(int(b.get("percent", 100)))
+        else:
+            raise ValueError(f"unknown demo action {action}")
+        if st not in (0, None):
+            why = {1: "torque is off or the robot is e-stopped (Torque on first)", 2: "unknown id for this firmware"}
+            raise RuntimeError(f"robot refused DEMO {action}: {why.get(st, f'status {st}')}")
+        if st is None and not self.link.is_demo:
+            raise RuntimeError("the robot is not running the demo build (make demo-p4-flash)")
+        return {"sent": True, "ack": st, "demo_build": self.link.is_demo, "op": getattr(Z, f"DEMO_{action.upper()}", None)}
+
     def robot_state(self):
         if not self.link or not self.link.state:
             return {"connected": bool(self.link), "state": None}
         s = self.link.state
-        return {"connected": True, "rtt_ms": self.link.rtt_ms, "info": self.link.info,
+        return {"connected": True, "rtt_ms": self.link.rtt_ms, "info": self.link.info, "transport": self.link.transport,
+                "target": self.link.addr[0],
                 "state": {"t_ms": s.t_robot_ms, "flags": {f: s.flag(f) for f in s.FLAGS},
                           "q_meas_deg": np.round(np.degrees(np.nan_to_num(s.q_meas)), 2).tolist(),
                           "q_cmd_deg": np.round(np.degrees(s.q_cmd), 2).tolist(), "vbat_mv": s.vbat_mv,
                           "temp_max_c": s.temp_max_c, "buffered_ms": s.stream_buffered_ms,
                           "stream_pos_ms": s.stream_pos_ms, "display_mode": s.display_mode, "emotion": s.emotion},
-                "camera_frame": self.link.camera["frame_id"] if self.link.camera else None}
+                "camera_frame": self.link.camera["frame_id"] if self.link.camera else None,
+                "demo_build": self.link.is_demo,
+                "show_usb": None if not self.show_run else {k: v for k, v in self.show_run.items() if k != "stop"}, "out_of_window": self.out_of_window(),
+                "not_reading": [i for i in range(len(s.q_meas)) if not np.isfinite(s.q_meas[i])],
+                "demo_events": [list(d[:2]) for k, d in self.link.events[-12:] if k == 0x16]}
 
     def status(self):
         from ..speech import llm as L
@@ -510,6 +775,11 @@ def make_handler(studio):
                                        for g, v in VOCAB.items()})
                 if p == "/api/status":
                     return self._json(studio.status())
+                if p == "/api/system_events":   # events + which voice files exist (out/sdcard, tools/gen_system_voices.py)
+                    cfg = json.load(open(paths.config("system_events.json"), encoding="utf-8"))
+                    idx = os.path.join(paths.OUT, "sdcard", "zang", "sys", "index.json")
+                    cfg["generated"] = json.load(open(idx, encoding="utf-8")) if os.path.exists(idx) else None
+                    return self._json(cfg)
                 if p == "/api/policies":
                     return self._json(studio.policies("refresh" in parse_qs(url.query)))
                 if p == "/api/faces":
@@ -521,6 +791,13 @@ def make_handler(studio):
                     return self._send(200, f["data"], "image/jpeg")
                 if p == "/api/robot/state":
                     return self._json(studio.robot_state())
+                if p == "/api/show":
+                    return self._json(studio.show_index())
+                if p == "/api/demo":
+                    return self._json(studio.demo_info())
+                if p == "/api/ports":
+                    from ..link.client import list_serial_ports
+                    return self._json({"ports": list_serial_ports()})
                 if p == "/api/file":
                     rel = parse_qs(url.query).get("path", [""])[0]
                     full = os.path.realpath(os.path.join(paths.ROOT, rel))
@@ -540,6 +817,12 @@ def make_handler(studio):
                 if p == "/api/clientlog":  # browser errors -> this terminal (the user may not have devtools open)
                     print(f"CLIENT ERROR [{b.get('where')}] {b.get('message')}\n  {b.get('stack', '')[:600]}\n  {b.get('agent', '')}")
                     return self._json({"ok": True})
+                if p == "/api/face/reference":  # Python reference render (for checking the JS / C ports pixel by pixel)
+                    import base64
+                    from ..face.render import render, resolve
+                    prm = resolve(b.get("emotion", "neutral"), b.get("params") or {})
+                    img = render(prm, int(b.get("size", 240)), blink=float(b.get("blink", 1.0)))
+                    return self._json({"size": img.shape[0], "rgb_b64": base64.b64encode(img.tobytes()).decode()})
                 routes = {"/api/fk": studio.fk, "/api/compose": studio.compose, "/api/gesture": studio.gesture,
                           "/api/export": studio.export, "/api/llm": studio.llm}
                 if p in routes:
@@ -550,6 +833,12 @@ def make_handler(studio):
                     return self._json(studio.display(p.rsplit("/", 1)[1], b))
                 if p == "/api/robot/camera":
                     return self._json(studio.camera(b))
+                if p == "/api/show/preview":
+                    return self._json(studio.show_preview(b))
+                if p == "/api/demo/preview":
+                    return self._json(studio.demo_preview(b))
+                if p.startswith("/api/demo/"):
+                    return self._json(studio.demo(p.rsplit("/", 1)[1], b))
                 if p.startswith("/api/robot/"):
                     return self._json(studio.robot(p.rsplit("/", 1)[1], b))
                 return self._json({"error": "unknown route"}, 404)

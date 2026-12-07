@@ -8,4 +8,39 @@ menu "Zang network"
     config ZANG_HOSTNAME
         string "mDNS / DHCP hostname"
         default "zang"
+    config ZANG_NET_SOFTAP
+        bool "Also open a Wi-Fi access point (the demo build turns this on: no venue Wi-Fi needed)"
+        default n
+        help
+            With a station SSID the robot runs AP + STA (the AP follows the station's channel once it joins);
+            without one it runs the AP alone. The robot is 192.168.4.1 on its own network.
+    config ZANG_NET_AP_SSID
+        string "Access point SSID"
+        depends on ZANG_NET_SOFTAP
+        default "ZANG-DEMO"
+    config ZANG_NET_AP_PASSWORD
+        string "Access point password (8+ characters; empty = open network)"
+        depends on ZANG_NET_SOFTAP
+        default "zangdemo"
+    config ZANG_NET_AP_CHANNEL
+        int "Access point channel"
+        depends on ZANG_NET_SOFTAP
+        range 1 13
+        default 6
+    config ZANG_NET_QUIET_HOSTED
+        bool "Mute ESP-Hosted's UART driver messages (tag H_UART_DRV)"
+        default y
+        help
+            With the C2 absent, unflashed or out of step, that driver prints "invalid offset in header" thousands of
+            times a second. They fill the console and, on the USB cable, compete with the ZLink traffic. The result is
+            still reported: Wi-Fi that does not come up within 15 s logs a warning from main ("wifi: no IP ...").
+            Turn this off to see the driver's own messages while debugging the C2 link.
+    config ZANG_C2_DOWNLOAD_MODE
+        bool "C2 flash helper: hold the ESP32-C2 in ROM download mode and skip Wi-Fi"
+        default n
+        help
+            For flashing the C2 through its UART pads (JP2 on the Quad front: 3V3, TX, RX, GND) with a USB-UART
+            adapter: BOOT_C2 and EN_C2 are only reachable from the P4, so this image pulls BOOT_C2 low, resets the C2
+            and leaves it waiting for esptool. Wi-Fi does not start. Use `make demo-p4-c2dl-flash`, then
+            `make demo-c2-flash`, then flash the normal demo build again.
 endmenu

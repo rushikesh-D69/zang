@@ -522,6 +522,76 @@
    },
    "payload_hex": "00080100100108ff001002080100100308ff001004080100100508ff001006080100100708ff001008080100100908ff00100a080100100b08ff00100c080100100d08ff00100e08010010",
    "frame_hex": "5a4c014215004b0000080100100108ff001002080100100308ff001004080100100508ff001006080100100708ff001008080100100908ff00100a080100100b08ff00100c080100100d08ff00100e0801001066ed"
+  },
+  {
+   "name": "gaze_track",
+   "type": 118,
+   "seq": 22,
+   "fields": {
+    "stream_id": 9,
+    "keys": [
+     {
+      "t_ms": 0,
+      "gaze_x": -18,
+      "gaze_y": 3,
+      "blink": 0
+     },
+     {
+      "t_ms": 480,
+      "gaze_x": 12,
+      "gaze_y": -4,
+      "blink": 1
+     }
+    ]
+   },
+   "payload_hex": "090000000200000000ee0300e00100000cfc01",
+   "frame_hex": "5a4c017616001300090000000200000000ee0300e00100000cfc01b8e8"
+  },
+  {
+   "name": "sys_event",
+   "type": 119,
+   "seq": 23,
+   "fields": {
+    "event_id": 5,
+    "flags": 3
+   },
+   "payload_hex": "0503",
+   "frame_hex": "5a4c0177170002000503f31b"
+  },
+  {
+   "name": "demo_play",
+   "type": 120,
+   "seq": 24,
+   "fields": {
+    "op": 1,
+    "a": 3,
+    "b": 1
+   },
+   "payload_hex": "010301",
+   "frame_hex": "5a4c017818000300010301c165"
+  },
+  {
+   "name": "demo_show",
+   "type": 120,
+   "seq": 25,
+   "fields": {
+    "op": 5,
+    "a": 255,
+    "b": 2
+   },
+   "payload_hex": "05ff02",
+   "frame_hex": "5a4c01781900030005ff02af67"
+  },
+  {
+   "name": "display_mode_cockpit",
+   "type": 117,
+   "seq": 25,
+   "fields": {
+    "mode": 5,
+    "image_id": 7
+   },
+   "payload_hex": "050700",
+   "frame_hex": "5a4c017519000300050700e18b"
   }
  ]
 }

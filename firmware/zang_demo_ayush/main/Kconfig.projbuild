@@ -1,0 +1,8 @@
+menu "Ayush show"
+    config AYUSH_GAP_MS
+        int "Pause between items (ms)"
+        default 500
+    config AYUSH_ITEM_MAX_MS
+        int "Longest an item may take (ms)"
+        default 60000
+endmenu

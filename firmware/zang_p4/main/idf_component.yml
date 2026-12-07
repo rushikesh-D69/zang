@@ -10,3 +10,7 @@ dependencies:
   espressif/esp_lcd_gc9a01: "^2"
   # Camera sensor drivers (OV2640 over DVP); used with IDF's esp_cam_ctlr_dvp, without esp_video.
   espressif/esp_cam_sensor: "^2.7"
+  # SIMD matrix math on the P4's PIE unit (dspm_mult_f32): the policy MLP helper in components/motion.
+  espressif/esp-dsp: "^1"
+  # Hardware H.264 encoder (P4): resolved and built, but not used yet (see CONFIG_ZANG_CAMERA_H264 in components/camera).
+  espressif/esp_h264: "^1"

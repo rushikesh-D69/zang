@@ -1,4 +1,4 @@
-# ZLink v1.1: host ↔ robot protocol
+# ZLink v1.1 (+ v1.2, v1.3, v1.4 additions): host ↔ robot protocol
 
 ZLink is the **only** contract between `ai_stack/` (PC/cloud brain, studio, RL policy runner) and `firmware/zang_p4/`.
 The C implementation is `firmware/zang_p4/components/zlink/`. The Python implementation is `ai_stack/zang_ai/link/zlink.py`.
@@ -11,9 +11,31 @@ by `ai_stack/tools/gen_zlink_vectors.py`, and the firmware host test checks it b
 |---|---|---|
 | UDP, robot port **4210** | real-time: targets, trajectory chunks, state, ping | one frame per datagram, payload ≤ 1400 B |
 | TCP, robot port **4211** | bulk: file upload/download, audio streams | frames back to back; resync on magic |
-| USB-CDC / UART | bench, no Wi-Fi | same framing; resync on magic + CRC |
+| **USB serial** (P4 USB-Serial-JTAG, `/dev/ttyACM0`, ZLink v1.3) | bench and shows, no Wi-Fi, no C2 | one byte stream carries every message (including DISPLAY_IMAGE and the camera); frames found by magic + CRC |
 
 Wi-Fi itself is provided by the ESP32-C2 co-processor (ESP-Hosted). The P4 application only sees normal lwIP sockets.
+
+### USB serial transport (v1.3)
+
+The robot's USB port (GPIO24/25, the cable used for flashing and logs) is a CDC-ACM serial port, `/dev/ttyACM0`. The baud rate
+is irrelevant. Firmware: `CONFIG_ZANG_LINK_USB` (default on, `components/link_server`).
+
+- **Same frames, one stream.** The host writes frames to the port; the robot answers on the same stream. There is no separate
+  TCP channel: DISPLAY_IMAGE chunks go inline, and every reply (ACK, HELLO_ACK, PONG) goes back over USB.
+- **The console shares the port.** ESP-IDF log lines appear between frames (a frame is written whole, as one item; the log
+  characters are separate items). Hosts **must resynchronise on the magic + CRC** and ignore everything else; log text may even
+  contain the magic ("ZLink …"), which the length / version / CRC checks reject.
+- **"USB active".** The robot only sends asynchronous traffic (STATE, EVENT, camera, mic) over USB while a valid frame has
+  arrived within the last **3 s** and the port is still enumerated. A host that only listens must therefore send something at
+  least every 3 s: the studio sends a PING every second. A plain `idf.py monitor` session never makes the port active.
+  Any frame also feeds the motion stream watchdog, like any other transport.
+- **Exclusive.** Only one program can hold the port: close `idf.py monitor` before connecting the studio (the studio opens it
+  exclusively, so it says so if another program holds it). While the studio is connected the logs are not visible; a LOG
+  forwarding message is possible later (type 0x50 exists).
+- **DTR/RTS.** Leave both lines exactly as the kernel sets them on open (both high = run). Changing one alone looks like a
+  reset request to the USB-Serial-JTAG (that is how esptool resets the chip).
+- Host: `RobotLink("serial:/dev/ttyACM0")` (`zang_ai/link/client.py`); the emulator has `--pty` (a pseudo-terminal with
+  interleaved log lines) for testing without hardware.
 
 ## Frame (all fields little-endian)
 
@@ -175,6 +197,83 @@ STATE grows to 96 bytes.
 | 0x12 | WAKE_WORD | `u8 id` (on-device wake word, later) |
 | 0x13 | FACE_SEEN | `u8 n, n × { i16 x, i16 y, u16 w, u16 h }` (on-device vision, later) |
 | 0x14 | IMAGE_DONE | `u16 image_id, u8 status` |
+
+### v1.2 additions: face style v2, gaze track, system events (2026-11-19)
+
+- **Face style v2 (anime eyes):** `faces.json` now has 37 parameters (ids 23–36 are new: iris, pupil, glint, lash,
+  line_w, ring_mode, ring_level, ring_phase, status, battery, wifi, screen, progress, clock_min). FACE_PARAMS can set any
+  of them. The reference renderer is `ai_stack/zang_ai/face/render.py` (`render_anime`, `render_screen`).
+- **Indicator ring, set mostly by the robot itself:** `ring_mode` 1 (listening) while the mic stream or wake listening
+  is active, with `ring_level` = mic envelope; 3 (speaking) while the speaker plays, with `ring_level` = output envelope
+  and the mouth driven by the same envelope. The host sets 2 (thinking) through FACE_PARAMS while the LLM works and
+  clears it with 0.
+- **Status icons:** the robot fills `battery` (from BATT ADC) and `wifi` (RSSI bars) itself. `status` = 1 shows them.
+
+| type | name | dir | transport | payload |
+|---|---|---|---|---|
+| 0x76 | GAZE_TRACK | H→R | UDP | `u32 stream_id, u8 n, n × { u32 t_ms, i8 gaze_x, i8 gaze_y, u8 flags }` (px on the 240 panel; flags bit0 = blink at this key). Eyes follow the body (waist turn, pointing arm), on the motion stream clock; ≤ 100 keys per message |
+| 0x77 | SYS_EVENT | H→R | UDP | `u8 event_id, u8 flags` (bit0 silent = screen only, bit1 = also run then_face). Plays a system event from `ai_stack/config/system_events.json` (screen + voice + face); used by the studio for previews and tests |
+
+EVENT kind **0x15 SYS_EVENT** (R→H): `u8 event_id`, sent when the robot runs a system event on its own (boot steps,
+low battery, charging, Wi-Fi). System voices live on the SD card at `/zang/sys/<voice>/<event>.wav` (16 kHz mono PCM16,
+from `ai_stack/tools/gen_system_voices.py`). The voice key is chosen in NVS/Kconfig (`en` default).
+
+### v1.3 additions: demo build (2026-11-20)
+
+A separate firmware profile for shows: `firmware/Makefile` `make demo` builds the P4 and C2 into `build_demo/`
+(`sdkconfig.demo`, `sdkconfig.defaults.zang_demo`). The canonical routines, voice lines and cockpit styles are in
+`ai_stack/config/demo.json` (ids = list indices, append only); the firmware tables are generated from it
+(`firmware/tools/gen_demo.py`). Only **torso and pelvis** move: `waist_yaw` (yaw), hip roll against ankle roll
+(sway, feet stay flat) and hip + knee pitch from the leg IK table (bob, crouch). Arms hold home.
+
+- **HELLO_ACK** `fw_ver` bit 14 = demo build (the rest of `fw_ver` is the version, bits 0–13).
+- **DISPLAY_MODE** mode **5 = cockpit**: `image_id` = cockpit style id (`0xFFFF` = keep the current one). The scene is
+  drawn by the robot every frame: the pilot follows the *commanded* pose (whoever commands it) and the speaker
+  envelope. Firmware without the demo profile ignores mode 5 (it has no renderer).
+- STATE `display_mode` reports 5 while the cockpit is shown.
+
+| type | name | dir | transport | payload |
+|---|---|---|---|---|
+| 0x78 | DEMO | H→R | UDP | `u8 op, u8 a, u8 b` (exactly 3 bytes; ACKed: 0 ok, 1 torque off / ESTOP, 2 bad id) |
+
+| op | name | a | b |
+|---|---|---|---|
+| 0 | STOP | — | — (ease back home over `timing.stop_ms`) |
+| 1 | PLAY | routine id | flags: bit0 mute (skip the routine's voice cues) |
+| 2 | STYLE | cockpit style id (also shows mode 5; kept in NVS) | — |
+| 3 | SAY | voice line id (`/sdcard/zang/demo/<line>.wav`) | — |
+| 4 | GAIN | motion amplitude, percent 0–100 | — |
+| 5 | SHOW (v1.4) | show item to start at (`0xFF` = from the first) | flags: bit1 once (stop after this item instead of looping) |
+
+PLAY needs torque on (CMD TORQUE_ON first). The robot cross-fades from its current pose into the routine
+(`timing.blend_in_ms`), streams its own keys to the motion loop `timing.lead_ms` ahead (so the firmware limiter and
+the stream watchdog apply as for a host stream), and eases home when a one-shot routine ends or on STOP. Any motion
+from the host (JOINT_TARGETS, STREAM_START, CMD HOLD / ESTOP / GO_HOME / PLAY_FILE / TORQUE_ON) ends the routine at
+once and the host keeps control.
+
+EVENT kind **0x16 DEMO** (R→H): `u8 what, u8 id`: 0 routine started (id), 1 one-shot routine done (id), 2 stopped
+(back home or taken over), 3 voice line started (id), 4 cockpit style shown (id), 5 show item started (id, v1.4).
+
+### Demo show on the SD card (v1.4)
+
+The demo build plays a **show**: a playlist of `.zact` actions (format below), each with its own voice line, in a loop.
+Every item starts and ends at home, so the items chain without a jump. Made by `ai_stack/tools/gen_show.py` (movements
+in `ai_stack/zang_ai/show.py`, written with the studio's `.zact` exporter) into `out/sdcard/zang/show/`:
+
+```
+/sdcard/zang/show/show.txt        one item per line: <file>.zact|<title>   ('#' = comment); played top to bottom
+/sdcard/zang/show/NN_name.zact    the movement (50 fps, all 15 joints); header audio = NN_name.wav
+/sdcard/zang/show/NN_name.wav     its voice line, 16 kHz mono PCM16; starts on the first frame (same clock)
+```
+
+The robot autostarts the show at boot (demo build, virtual servos or `CONFIG_ZANG_DEMO_AUTOSTART`) and on DEMO SHOW.
+Each item goes through the same path as CMD PLAY_FILE (the audio is started from the motion clock), then the next one
+follows `CONFIG_ZANG_DEMO_SHOW_GAP_MS` after the previous ended. The chest display shows the pilot (style
+`CONFIG_ZANG_DEMO_SHOW_STYLE`, anime by default) whose arms follow the robot's arm joints, and the item title. Without
+a `show.txt` the robot falls back to the built-in routines. DEMO STOP, or any host motion, ends the show.
+
+Voice lines are rendered offline by `ai_stack/tools/gen_demo_voices.py` (Piper + cockpit radio / mech-AI effect) into
+`out/sdcard/zang/demo/<line>.wav` (16 kHz mono PCM16); copy `out/sdcard/` to the SD card root.
 
 ### Byte order
 

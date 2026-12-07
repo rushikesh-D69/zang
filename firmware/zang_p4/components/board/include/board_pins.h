@@ -7,6 +7,14 @@
 #define BOARD_PIN_SERVO_RX       CONFIG_ZANG_PIN_SERVO_RX /* v0.0.1 REWORK WIRE: SS_N -> GPIO48, UART RX */
 #define BOARD_PIN_SERVO_DIR      CONFIG_ZANG_PIN_SERVO_DIR /* Half-duplex buffer direction (UART RTS). -1 = single wire with echo (v0.0.1) */
 #define BOARD_PIN_SERVO_PWR_EN   CONFIG_ZANG_PIN_SERVO_PWR_EN /* Servo power switch. -1 = none (v0.0.1: servos on the raw 2S pack through PTCs) */
+#define BOARD_PIN_PWM_1          CONFIG_ZANG_PIN_PWM_1 /* Hobby-servo PWM output 1 (stack header JP1): only on the Quad front board */
+#define BOARD_PIN_PWM_2          CONFIG_ZANG_PIN_PWM_2 /* PWM output 2 (JP1) */
+#define BOARD_PIN_PWM_3          CONFIG_ZANG_PIN_PWM_3 /* PWM output 3 (JP1) */
+#define BOARD_PIN_PWM_4          CONFIG_ZANG_PIN_PWM_4 /* PWM output 4 (JP1) */
+#define BOARD_PIN_PWM_5          CONFIG_ZANG_PIN_PWM_5 /* PWM output 5 (JP1) */
+#define BOARD_PIN_PWM_6          CONFIG_ZANG_PIN_PWM_6 /* PWM output 6 (JP1) */
+#define BOARD_PIN_PWM_7          CONFIG_ZANG_PIN_PWM_7 /* PWM output 7 (JP1) */
+#define BOARD_PIN_PWM_8          CONFIG_ZANG_PIN_PWM_8 /* PWM output 8 (JP1) */
 #define BOARD_PIN_LCD_MOSI       CONFIG_ZANG_PIN_LCD_MOSI /* TFT SPI data */
 #define BOARD_PIN_LCD_SCLK       CONFIG_ZANG_PIN_LCD_SCLK /* TFT SPI clock */
 #define BOARD_PIN_LCD_CS         CONFIG_ZANG_PIN_LCD_CS /* TFT chip select (VERIFY it reaches FPC pin 8) */
@@ -54,4 +62,4 @@
 #define BOARD_PIN_BTN_ESTOP      CONFIG_ZANG_PIN_BTN_ESTOP /* Emergency-stop input, active low: none */
 #define BOARD_PIN_VBAT_ADC       CONFIG_ZANG_PIN_VBAT_ADC /* Battery divider 20k/10k (x3) on ADC2_CH3 */
 
-#define BOARD_PIN_COUNT 50
+#define BOARD_PIN_COUNT 58

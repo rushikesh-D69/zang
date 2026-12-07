@@ -3,6 +3,7 @@
 
 #define X APP_STATE_COUNT /* "not allowed" */
 
+// clang-format off
 /* next[state][event] */
 static const unsigned char next[APP_STATE_COUNT][APP_EV_COUNT] = {
     /*                 BOOT_DONE  TORQUE_ON  HOLD      ESTOP      STREAM_ST      STREAM_DONE FILE              FILE_DONE WATCHDOG */
@@ -13,6 +14,7 @@ static const unsigned char next[APP_STATE_COUNT][APP_EV_COUNT] = {
     [APP_PLAYING_FILE] = {X,      APP_HOLD,  APP_HOLD, APP_ESTOP, APP_STREAMING, APP_PLAYING_FILE, APP_PLAYING_FILE, APP_HOLD, APP_PLAYING_FILE},
     [APP_ESTOP]     = {X,         APP_HOLD,  X,        APP_ESTOP, X,             X,          X,                X,        X},
 };
+// clang-format on
 
 bool app_sm_step(app_state_t *s, app_event_t ev)
 {
@@ -23,7 +25,10 @@ bool app_sm_step(app_state_t *s, app_event_t ev)
     return true;
 }
 
-bool app_sm_can_move(app_state_t s) { return s == APP_HOLD || s == APP_STREAMING || s == APP_PLAYING_FILE; }
+bool app_sm_can_move(app_state_t s)
+{
+    return s == APP_HOLD || s == APP_STREAMING || s == APP_PLAYING_FILE;
+}
 
 const char *app_state_name(app_state_t s)
 {

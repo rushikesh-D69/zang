@@ -13,8 +13,12 @@ unless a function says "single world". tests/test_backend_parity.py checks numpy
 """
 from __future__ import annotations
 
+import functools
+import os
+
 import numpy as np
 
+from . import delta_action
 from . import obs as O
 from .config import EnvCfg
 from .robot import ZangModel
@@ -121,11 +125,13 @@ def init_num_uniforms(zm: ZangModel) -> int:
     return zm.nj + 1
 
 
-def init_qpos_from_uniforms(xp, zm: ZangModel, cfg: EnvCfg, u):
-    """Single world: home crouch + joint noise + random heading, parallelogram pins consistent.
+def init_qpos_from_uniforms(xp, zm: ZangModel, cfg: EnvCfg, u, q_ref=None):
+    """Single world: home crouch (or the reference pose q_ref (nj,) for reference state initialisation) + joint noise +
+    random heading, parallelogram pins consistent.
     The caller then lifts the robot so the lower sole is SOLE_CLEARANCE above the floor (needs kinematics)."""
     q = xp.asarray(zm.home_qpos, dtype=xp.float64 if xp is np else None)
-    q = _set(xp, q, zm.qpos_adr, xp.asarray(zm.home_qpos)[zm.qpos_adr] + (2 * u[:zm.nj] - 1) * cfg.init_noise_q)
+    q0 = xp.asarray(zm.home_qpos)[zm.qpos_adr] if q_ref is None else q_ref
+    q = _set(xp, q, zm.qpos_adr, q0 + (2 * u[:zm.nj] - 1) * cfg.init_noise_q)
     for p, s, k in zm.eq_pairs:
         q = _set(xp, q, p, k * q[s])
     yaw = (2 * u[zm.nj] - 1) * cfg.init_yaw
@@ -176,9 +182,16 @@ def q_sensor_slice(zm: ZangModel, kind: str = "q") -> slice:
     return slice(s0, s0 + zm.nj)
 
 
+def uses_commands(cfg: EnvCfg) -> bool:
+    """Does this task resample a velocity command (joystick walk, and the tracking task on a gait library)?"""
+    return cfg.task == "joystick" or (cfg.task == "track" and cfg.ref_mode == "grid")
+
+
 def cmd_phase(xp, cfg: EnvCfg, command, phase):
     if cfg.task == "stand":
         return xp.zeros_like(command), xp.zeros((command.shape[0], 2), dtype=command.dtype)
+    if cfg.task == "track" and cfg.ref_mode == "clip":      # one clip: it is always playing, no command
+        return xp.zeros_like(command), xp.stack([xp.sin(phase), xp.cos(phase)], -1)
     moving = (xp.linalg.norm(command, axis=-1, keepdims=True) > 1e-6).astype(command.dtype)
     return command, xp.stack([xp.sin(phase), xp.cos(phase)], -1) * moving
 
@@ -229,7 +242,115 @@ def rotate_inv_yaw(xp, vec_world, yaw):
     return xp.stack([c * x + s * y, -s * x + c * y, vec_world[..., 2]], -1)
 
 
+# ================================================================================================ reference clips
+class RefSet:
+    """A clip or a command-indexed library of clips (zang_rl/gaits.py "Clip format"), as plain numpy arrays.
+    X packs every per-frame quantity the task reads: [q (15), dq (15), z (1), vel (4: vx vy vz wz), contact (2),
+    foot_z (2)] with shape (G, T, 39); G = nx * ny * nz clips on the command grid (G = 1 for a single clip)."""
+
+    def __init__(self, path: str):
+        z = np.load(path, allow_pickle=False)
+        q = z["q"].astype(np.float64)
+        self.G, self.T, nj = q.shape
+        self.fps, self.loop, self.period = int(z["fps"]), bool(z["loop"]), float(z["period"])
+        self.axes = [z["axes_vx"].astype(np.float64), z["axes_vy"].astype(np.float64), z["axes_wz"].astype(np.float64)]
+        assert self.G == int(np.prod([len(a) for a in self.axes])), f"{path}: clip count != grid size"
+        nxt, prv = (np.roll(q, -1, 1), np.roll(q, 1, 1)) if self.loop else (np.concatenate([q[:, 1:], q[:, -1:]], 1),
+                                                                         np.concatenate([q[:, :1], q[:, :-1]], 1))
+        dq = (nxt - prv) * self.fps / 2.0
+        self.X = np.concatenate([q, dq, z["base"][:, :, 2:3], z["vel"], z["contact"], z["foot_z"]], -1).astype(np.float32)
+        self.path = path
+
+
+@functools.lru_cache(maxsize=8)
+def _load_ref(path: str, mtime: float) -> RefSet:
+    return RefSet(path)
+
+
+def get_ref(cfg: EnvCfg) -> RefSet:
+    p = cfg.ref_file()
+    return _load_ref(p, os.path.getmtime(p))
+
+
+def _axis_weights(xp, ax, c):
+    """Linear interpolation along one grid axis: lower index i0 (B,), upper i1 (B,), weight of the upper w (B,)."""
+    n = len(ax)
+    if n == 1:
+        z = xp.zeros(c.shape, dtype=xp.int32)
+        return z, z, xp.zeros(c.shape, dtype=c.dtype)
+    a = xp.asarray(ax, dtype=c.dtype)
+    i0 = xp.clip(xp.searchsorted(a, c, side="right") - 1, 0, n - 2).astype(xp.int32)
+    w = xp.clip((c - a[i0]) / (a[i0 + 1] - a[i0]), 0.0, 1.0)
+    return i0, i0 + 1, w
+
+
+def ref_lookup(xp, zm: ZangModel, cfg: EnvCfg, command, phase):
+    """Reference at the gait phase for each world. command (B, 3) picks / interpolates the clip on a library grid
+    (ignored for one clip); a ZERO command in grid mode means stand still (home pose, both feet down).
+    Returns dict: q (B,15), dq (B,15), z (B,), vel (B,4), contact (B,2) bool, foot_z (B,2). Pure xp, no randomness."""
+    R = get_ref(cfg)
+    X = xp.asarray(R.X)
+    B = phase.shape[0]
+    f = (phase / (2 * np.pi)) * R.T
+    fl = xp.floor(f)
+    fw = (f - fl)[:, None]
+    i0 = fl.astype(xp.int32) % R.T
+    i1 = (i0 + 1) % R.T if R.loop else xp.minimum(i0 + 1, R.T - 1)
+    if R.G == 1:
+        corners = [(xp.zeros(B, dtype=xp.int32), 1.0)]
+    else:
+        nx, ny, nz = (len(a) for a in R.axes)
+        ax = [_axis_weights(xp, R.axes[k], command[:, k]) for k in range(3)]
+        corners = []
+        for cx in (0, 1):
+            for cy in (0, 1):
+                for cz in (0, 1):
+                    ix, iy, iz = ax[0][cx], ax[1][cy], ax[2][cz]
+                    w = (ax[0][2] if cx else 1 - ax[0][2]) * (ax[1][2] if cy else 1 - ax[1][2]) * \
+                        (ax[2][2] if cz else 1 - ax[2][2])
+                    corners.append(((ix * ny + iy) * nz + iz, w[:, None]))
+    out = 0.0
+    for g, w in corners:
+        out = out + w * ((1 - fw) * X[g, i0] + fw * X[g, i1])
+    nj = zm.nj
+    if cfg.ref_mode == "grid":
+        moving = (xp.linalg.norm(command, axis=-1, keepdims=True) > 1e-6)
+        stand = xp.concatenate([xp.asarray(zm.home_q), xp.zeros(nj), xp.asarray([zm.home_qpos[2]]), xp.zeros(4),
+                                xp.ones(2), xp.zeros(2)]).astype(out.dtype)
+        out = xp.where(moving, out, stand)
+    return dict(q=out[:, :nj], dq=out[:, nj:2 * nj], z=out[:, 2 * nj], vel=out[:, 2 * nj + 1:2 * nj + 5],
+                contact=out[:, 2 * nj + 5:2 * nj + 7] > 0.5, foot_z=out[:, 2 * nj + 7:2 * nj + 9])
+
+
+def ref_init_q(xp, zm: ZangModel, cfg: EnvCfg, command, phase):
+    """Joint angles (B, nj) a world starts from: the reference at its sampled phase for the tracking task with RSI, else
+    None (every other task starts from the home crouch)."""
+    if cfg.task == "track" and cfg.ref_rsi:
+        return ref_lookup(xp, zm, cfg, command, phase)["q"]
+    return None
+
+
+# ================================================================================================ ASAP delta action
+def load_delta(cfg: EnvCfg):
+    """The delta-action model of cfg.delta_action_path (None when unset), loaded once per env."""
+    params = delta_action.load(cfg.delta_action_path)
+    if params is not None and params["n_obs"] != O.obs_dim(cfg.imu):
+        raise ValueError(f"{cfg.delta_action_path}: trained on {params['n_obs']} observation values, "
+                         f"this env has {O.obs_dim(cfg.imu)} (imu={cfg.imu})")
+    return params
+
+
+def apply_delta(xp, params, actor_obs, action):
+    """action is the action in the shared convention (target = home + action_scale * action), i.e. AFTER the Gymnasium /
+    MJX gain; actor_obs is the observation the policy saw when it chose it. Identity when params is None."""
+    return delta_action.apply(xp, params, actor_obs, action)
+
+
 # ===================================================================================================== rewards
+# exp(-error / sigma): squared-error scales of the tracking terms (rad^2 summed over joints, m^2, (m/s)^2, (rad/s)^2)
+TRACK_SIGMA = dict(q=0.1, dq=25.0, height=0.015 ** 2, lin_vel=0.04 ** 2, ang_vel=0.15 ** 2, foot_z=0.0003)
+
+
 def rewards(xp, zm: ZangModel, cfg: EnvCfg, sens, finite, last_action, prev_action, command, phase):
     """Returns (total reward (B,), per-term dict scaled by weight * ctrl_dt, terminated (B,) bool)."""
     B = sens.shape[0]
@@ -273,6 +394,18 @@ def rewards(xp, zm: ZangModel, cfg: EnvCfg, sens, finite, last_action, prev_acti
         r["swing_height"] = xp.exp(-xp.sum(xp.where(want, fz, xp.abs(fz - swing_target[:, None])) ** 2, -1) / 0.01 ** 2)
         r["lin_vel_z"] = v[:, 2] ** 2
         r["ang_vel_xy"] = xp.sum(w[:, :2] ** 2, -1)
+    if cfg.task == "track":
+        ref = ref_lookup(xp, zm, cfg, command, phase)
+        dq = sens[:, q_sensor_slice(zm, "dq")]
+        r["track_q"] = xp.exp(-xp.sum((q - ref["q"]) ** 2, -1) / TRACK_SIGMA["q"])
+        r["track_dq"] = xp.exp(-xp.sum((dq - ref["dq"]) ** 2, -1) / TRACK_SIGMA["dq"])
+        r["track_height"] = xp.exp(-((z - ref["z"]) ** 2) / TRACK_SIGMA["height"])
+        r["track_lin_vel"] = xp.exp(-xp.sum((v[:, :2] - ref["vel"][:, :2]) ** 2, -1) / TRACK_SIGMA["lin_vel"])
+        r["track_ang_vel"] = xp.exp(-((w[:, 2] - ref["vel"][:, 3]) ** 2) / TRACK_SIGMA["ang_vel"])
+        r["track_contact"] = xp.mean((contact == ref["contact"]).astype(f), -1)
+        r["track_foot_z"] = xp.exp(-xp.sum((feet_pos[:, :, 2] - ref["foot_z"]) ** 2, -1) / TRACK_SIGMA["foot_z"])
+        r["lin_vel_z"] = v[:, 2] ** 2
+        r["ang_vel_xy"] = xp.sum(w[:, :2] ** 2, -1)
     terms = {k: cfg.reward_scales[k] * r[k] * cfg.ctrl_dt for k in cfg.reward_scales}
     total = sum(terms.values())
     return xp.nan_to_num(total, nan=-1.0), terms, terminated
@@ -304,14 +437,15 @@ def advance_phase(xp, cfg: EnvCfg, phase):
 
 
 # ================================================================================================ CPU helpers
-def reset_world_numpy(m, d, base: dict, zm: ZangModel, cfg: EnvCfg, rng):
-    """CPU backends: resample one world's parameters into MjModel m and put MjData d in its initial state.
+def reset_world_numpy(m, d, base: dict, zm: ZangModel, cfg: EnvCfg, rng, q_ref=None):
+    """CPU backends: resample one world's parameters into MjModel m and put MjData d in its initial state
+    (q_ref (nj,): start from this joint pose, see ref_init_q).
     (No mj_setConst after randomisation: MJX cannot do it either, and both backends must match.)"""
     import mujoco
     fields, calib, lat_sub, summary = dr_from_uniforms(np, base, zm, cfg, rng.uniform(size=dr_num_uniforms(base, zm.nj)))
     apply_fields_numpy(m, fields)
     mujoco.mj_resetData(m, d)
-    d.qpos[:] = init_qpos_from_uniforms(np, zm, cfg, rng.uniform(size=init_num_uniforms(zm)))
+    d.qpos[:] = init_qpos_from_uniforms(np, zm, cfg, rng.uniform(size=init_num_uniforms(zm)), q_ref)
     mujoco.mj_kinematics(m, d)
     d.qpos[2] += SOLE_CLEARANCE - min(d.site_xpos[s][2] for s in zm.foot_site_ids)
     d.ctrl[zm.act_ids] = d.qpos[zm.qpos_adr] + calib

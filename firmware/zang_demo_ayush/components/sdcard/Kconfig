@@ -1,0 +1,23 @@
+menu "Ayush SD card (SDMMC slot 1, 4-bit)"
+    config AYUSH_SD_CLK
+        int "SD CLK GPIO"
+        default 42
+    config AYUSH_SD_CMD
+        int "SD CMD GPIO"
+        default 41
+    config AYUSH_SD_D0
+        int "SD D0 GPIO"
+        default 43
+    config AYUSH_SD_D1
+        int "SD D1 GPIO"
+        default 44
+    config AYUSH_SD_D2
+        int "SD D2 GPIO"
+        default 39
+    config AYUSH_SD_D3
+        int "SD D3 GPIO"
+        default 40
+    config AYUSH_SD_FREQ_KHZ
+        int "Bus clock (kHz)"
+        default 20000
+endmenu

@@ -24,4 +24,10 @@ menu "Zang motion"
         default n
         help
             With default calibration (zero = mid travel, sign +1) every joint may jump on torque-on.
+    config ZANG_MOTION_POLICY_MLP
+        bool "Policy MLP helper on the PIE SIMD unit (esp-dsp dspm_mult_f32)"
+        default n
+        help
+            Builds policy_mlp.c against espressif/esp-dsp. No policy ships yet and the control loop does not call it;
+            the helper is checked on the host (test_host/mlp_test.c) so it is ready when an RL policy is exported.
 endmenu

@@ -1,11 +1,13 @@
 {
-  "_doc": "DS-R003G servo model for RL / sim2sim. ALL VALUES ARE PLACEHOLDERS copied from zang_description/tools/build.py (KP 8, EFFORT 2, VELOCITY 6, damping 0.05, armature 0.005, frictionloss 0.01). Replace them with an identification on the real servo (BAM-style pendulum bench or mujoco.sysid on logged step responses, see ai_stack/rl/README.md 'Closing the gap'), then set identified=true. The env uses kp, damping, armature, frictionloss and force_limit on every position actuator / servo joint, caps target slew at vmax, and interpolates each command over the control period like the DS move command (interp=ramp).",
+  "_doc": "DS-R003G servo model for RL / sim2sim. ALL VALUES ARE STILL PLACEHOLDERS (kp 8, EFFORT 2, VELOCITY 6, damping 0.05, armature 0.005, frictionloss 0.01 are copied from zang_description/tools/build.py; latency_s is the middle of RandomizationCfg.latency_s). Replace them by running the BAM pendulum-bench identification (ai_stack/rl/sysid/README.md): `tools/servo_bench_fit.py export --source real --write-assets` rewrites kp, damping, armature, frictionloss, force_limit, vmax, latency_s, sets identified=true and adds a `bam` block (source, date, BAM version, model, identified parameters, MAEs, mapping cost); that command refuses logs that are not from the real servo. The env uses kp, damping, armature, frictionloss and force_limit on every position actuator / servo joint, caps target slew at vmax, and interpolates each command over the control period like the DS move command (interp=ramp). ServoCfg.load ignores keys it has no field for: schema_version, latency_s and bam are read by sysid/ and asap/ only, until ServoCfg gets a latency field (the envs now draw latency from RandomizationCfg.latency_s).",
+  "schema_version": 2,
   "kp": 8.0,
   "damping": 0.05,
   "armature": 0.005,
   "frictionloss": 0.01,
   "force_limit": 2.0,
   "vmax": 6.0,
+  "latency_s": 0.013,
   "interp": "ramp",
   "identified": false
 }

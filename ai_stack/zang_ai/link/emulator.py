@@ -7,8 +7,15 @@ a stream clock, CMD (hold, e-stop, torque on, go home, calibration, camera, mic,
 limit + rate limit, a 500 ms stream watchdog, STATE at 50 Hz (with the v1.1 tail), FACE_SET/PARAMS/TRACK and
 DISPLAY_TEXT/MODE state, DISPLAY_IMAGE over TCP 4211 (saved to out/emulator_display.jpg), and a synthetic camera
 (CAMERA_FRAME JPEGs with a moving test pattern). The servos are a first-order lag (kinematic), or the MuJoCo twin with --physics.
+With --pty it speaks the same frames over a pseudo-terminal (a stand-in for the robot's USB cable: the path is printed, connect the
+studio to "serial:<path>"), with console-style log lines interleaved between the frames, as the real USB port does.
+With --demo it behaves like the DEMO build (ZLink v1.3, + v1.4 SHOW from zang_ai/show.py): HELLO_ACK demo bit, DEMO
+messages run the same routine engine
+as the firmware (zang_ai/demo.py), EVENT DEMO, display mode 5 (cockpit) with a style.
 """
 import argparse
+import os
+import select
 import socket
 import struct
 import threading
@@ -22,13 +29,19 @@ RATE_HZ = 50
 WATCHDOG_S = 0.5
 
 
+SHOW_STREAM_ID = 0xDE5_0000   # the show's playback (demo build), as a stream
+
+
 class Emulator:
-    def __init__(self, robot, port=4210, physics=False, host="127.0.0.1"):
+    def __init__(self, robot, port=4210, physics=False, host="127.0.0.1", demo=False):
         self.r = robot
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind((host, port))
         self.sock.settimeout(0.005)
         self.peer = None
+        self.out_fd = None        # pty master when serving over a (pseudo) serial port
+        self.noise = False        # interleave console-style log lines between the frames, like the real USB port
+        self._noise_n = 0
         self.q_cmd = robot.home.copy()
         self.q = robot.home.copy()
         self.torque, self.estop = True, False
@@ -47,6 +60,13 @@ class Emulator:
         self.last_image = None
         self.tcp_port = port + 1
         threading.Thread(target=self._tcp_server, args=(host,), daemon=True).start()
+        self.eng = None           # demo build: routine engine (same algorithm as firmware demo_engine.c)
+        if demo:
+            from ..demo import Demo, Engine
+            self.demo = Demo(robot.names, robot.home)
+            self.eng = Engine(self.demo)
+            self.style, self.demo_mute = 0, False
+            self.display_mode = Z.DISPLAY_COCKPIT
         self.twin = None
         if physics:
             from ..sim.twin import PhysicsTwin
@@ -57,14 +77,26 @@ class Emulator:
         return int((time.perf_counter() - self.t0) * 1000)
 
     def send(self, typ, payload):
-        if self.peer:
+        if self.out_fd is not None:
             self.seq = (self.seq + 1) & 0xFFFF
-            self.sock.sendto(Z.frame(typ, payload, self.seq), self.peer)
+            if self.noise and self._noise_n % 7 == 0:   # a log line that even contains the frame magic ("ZLink")
+                os.write(self.out_fd, b"I (%d) link: ZLink USB host active\r\n" % self.now_ms())
+            self._noise_n += 1
+            os.write(self.out_fd, Z.frame(typ, payload, self.seq))
+        elif self.peer:
+            self.seq = (self.seq + 1) & 0xFFFF
+            try:
+                self.sock.sendto(Z.frame(typ, payload, self.seq), self.peer)
+            except OSError:
+                pass
 
     def handle(self, typ, seq, p):
         now = time.perf_counter()
+        if self.eng is not None and self._demo_frame(typ, seq, p):
+            return
         if typ == Z.HELLO:
-            self.send(Z.HELLO_ACK, Z.hello_ack(self.r.n, 0x0001 | Z.FW_V11, "zang-emu"))
+            self.send(Z.HELLO_ACK, Z.hello_ack(self.r.n, 0x0001 | Z.FW_V11 | (Z.FW_DEMO if self.eng else 0),
+                                               "zang-demo-emu" if self.eng else "zang-emu"))
         elif typ == Z.FACE_SET:
             self.emotion = p[0]
             self.display_mode = Z.DISPLAY_FACE
@@ -126,11 +158,116 @@ class Emulator:
                 self.move = (now, now + ms / 1000, self.q_cmd.copy(), self.r.home.copy())
             self.send(Z.ACK, struct.pack("<HB", seq, 0))
 
+    # ---- demo build (v1.3) ---------------------------------------------------------------------------------------
+    def _demo_event(self, what, ident=0):
+        self.send(Z.EVENT, bytes([Z.EV_DEMO, what, ident]))
+
+    def _demo_frame(self, typ, seq, p):
+        """DEMO and DISPLAY_MODE 5 are ours; host motion ends a routine (the frame is then handled normally)."""
+        from ..demo import IDLE
+        now = self.now_ms()
+        if typ == Z.DEMO:
+            if len(p) != 3 or p[0] > Z.DEMO_SHOW:
+                self.send(Z.ACK, struct.pack("<HB", seq, 2))
+                return True
+            op, a, b = p
+            status = 0
+            if op == Z.DEMO_PLAY:
+                if a >= len(self.demo.routines):
+                    status = 2
+                elif not self.torque or self.estop:
+                    status = 1
+                else:
+                    if self.eng.mode == IDLE:
+                        self.eng.cur = self.demo.from_q(self.q_cmd)
+                    self.eng.play(a, now)
+                    self.demo_mute = bool(b & Z.DEMO_MUTE)
+                    self.stream, self.frames, self.move = None, [], None
+                    self._demo_event(Z.DEMO_EV_STARTED, a)
+            elif op == Z.DEMO_STOP:
+                self.eng.stop(now)
+                if self.stream and self.stream[0] == SHOW_STREAM_ID:   # the show eases home
+                    t_wall = time.perf_counter()
+                    self.stream, self.frames = None, []
+                    self.move = (t_wall, t_wall + 1.2, self.q_cmd.copy(), self.r.home.copy())
+                    self._demo_event(Z.DEMO_EV_STOPPED)
+            elif op == Z.DEMO_SHOW:
+                from ..show import Show
+                show = Show(self.r, self.demo)
+                first = 0 if a == Z.DEMO_SHOW_FIRST else a
+                if first >= len(show.moves):
+                    status = 2
+                elif not self.torque or self.estop:
+                    status = 1
+                else:   # the robot plays the items back to back from the SD card; here: the same trajectory as one stream
+                    from ..demo import Engine
+                    gain = self.eng.gain
+                    self.eng = Engine(self.demo)
+                    self.eng.set_gain(gain)
+                    T, Q = show.trajectory([first] if b & Z.DEMO_ONCE else range(first, len(show.moves)))
+                    t_wall = time.perf_counter()
+                    self.stream, self.move, self.last_rx = (SHOW_STREAM_ID, t_wall), None, t_wall
+                    self.frames = list(zip(T.tolist(), Q))
+                    self._demo_event(Z.DEMO_EV_SHOW, first)
+            elif op == Z.DEMO_STYLE:
+                if a >= len(self.demo.styles):
+                    status = 2
+                else:
+                    self.style, self.display_mode = a, Z.DISPLAY_COCKPIT
+                    self._demo_event(Z.DEMO_EV_STYLE, a)
+            elif op == Z.DEMO_SAY:
+                if a >= len(self.demo.lines):
+                    status = 2
+                else:
+                    self._demo_event(Z.DEMO_EV_LINE, a)
+            elif op == Z.DEMO_GAIN:
+                self.eng.set_gain(min(a, 100) / 100.0)
+            self.send(Z.ACK, struct.pack("<HB", seq, status))
+            return True
+        if typ == Z.DISPLAY_MODE and p[:1] == bytes([Z.DISPLAY_COCKPIT]):
+            sid = struct.unpack_from("<H", p, 1)[0] if len(p) >= 3 else Z.COCKPIT_KEEP_STYLE
+            if sid != Z.COCKPIT_KEEP_STYLE and sid < len(self.demo.styles):
+                self.style = sid
+            self.display_mode = Z.DISPLAY_COCKPIT
+            return True
+        takeover = typ in (Z.JOINT_TARGETS, Z.STREAM_START) or (typ == Z.CMD and p and p[0] in (
+            Z.CMD_HOLD, Z.CMD_ESTOP, Z.CMD_GO_HOME, Z.CMD_PLAY_FILE, Z.CMD_TORQUE_ON))
+        if takeover and self.eng.mode != IDLE:
+            from ..demo import Engine
+            gain = self.eng.gain
+            self.eng = Engine(self.demo)
+            self.eng.set_gain(gain)
+            self._demo_event(Z.DEMO_EV_STOPPED)
+        return False
+
+    def _demo_step(self):
+        """Advance the routine engine; returns the demo target pose, or None when no routine runs."""
+        from ..demo import EV_DONE, EV_STOPPED, IDLE
+        if self.eng is None or self.eng.mode == IDLE:
+            return None
+        now = self.now_ms()
+        routine = self.eng.routine
+        ev, cues = self.eng.tick(now)
+        if not self.demo_mute:
+            for c in cues:
+                self._demo_event(Z.DEMO_EV_LINE, c)
+        if ev & EV_DONE:
+            self._demo_event(Z.DEMO_EV_DONE, routine)
+            self.eng.stop(now)
+        if ev & EV_STOPPED:
+            self._demo_event(Z.DEMO_EV_STOPPED)
+        q = self.demo.to_q(self.eng.cur)
+        self.goal = q.copy()
+        return q
+
     def step(self, dt):
         now = time.perf_counter()
         target = self.goal
+        demo_q = self._demo_step() if self.torque and not self.estop else None
         if self.estop or not self.torque:
             pass
+        elif demo_q is not None:
+            target = demo_q
         elif self.stream and self.frames:
             ts = now - self.stream[1]
             times = np.array([f[0] for f in self.frames])
@@ -248,6 +385,17 @@ class Emulator:
                         self.send(Z.EVENT, struct.pack("<BHB", Z.EV_IMAGE_DONE, image_id, 0))
                         self.send(Z.ACK, struct.pack("<HB", seq, 0))
 
+    def _periodic(self, dt, next_t):
+        """Camera frames, the control step and STATE at 50 Hz; returns the next STATE time."""
+        if self.cam and time.perf_counter() >= self._cam_next:
+            self._cam_next = time.perf_counter() + 1.0 / self.cam[0]
+            self._send_camera(self.cam[2])
+        if time.perf_counter() >= next_t:
+            self.step(dt)
+            self.send(Z.STATE, self.state())
+            next_t += dt
+        return next_t
+
     def serve(self, stop=None):
         stop = stop or threading.Event()
         dt = 1.0 / RATE_HZ
@@ -265,13 +413,32 @@ class Emulator:
                     self.handle(*Z.parse(raw))
                 except Z.ZLinkError:
                     pass
-            if self.cam and time.perf_counter() >= self._cam_next:
-                self._cam_next = time.perf_counter() + 1.0 / self.cam[0]
-                self._send_camera(self.cam[2])
-            if time.perf_counter() >= next_t:
-                self.step(dt)
-                self.send(Z.STATE, self.state())
-                next_t += dt
+            next_t = self._periodic(dt, next_t)
+
+    def serve_serial(self, fd, stop=None):
+        """Same robot over a (pseudo) serial port: one byte stream, frames found by the magic like the firmware does.
+        STATE is only sent while the host has spoken in the last 3 s (the firmware's "USB active" rule)."""
+        stop = stop or threading.Event()
+        self.out_fd = fd
+        parser = Z.StreamParser()
+        dt = 1.0 / RATE_HZ
+        next_t = time.perf_counter()
+        last_rx = None
+        while not stop.is_set():
+            r, _, _ = select.select([fd], [], [], 0.005)
+            if r:
+                try:
+                    data = os.read(fd, 4096)
+                except OSError:
+                    return
+                for typ, seq, payload in parser.feed(data):
+                    last_rx = time.perf_counter()
+                    self.peer = None
+                    self.handle(typ, seq, payload)
+            if last_rx is not None and time.perf_counter() - last_rx < 3.0:
+                next_t = self._periodic(dt, next_t)
+            else:
+                next_t = max(next_t, time.perf_counter())
 
 
 def main():
@@ -279,11 +446,20 @@ def main():
     ap.add_argument("--port", type=int, default=4210)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--physics", action="store_true", help="MuJoCo twin instead of a kinematic servo lag")
+    ap.add_argument("--demo", action="store_true", help="behave like the demo firmware build (ZLink v1.3 DEMO)")
+    ap.add_argument("--pty", action="store_true", help="serve over a pseudo-terminal (stand-in for the USB cable) instead of UDP")
     a = ap.parse_args()
     from ..robot import RobotModel
-    emu = Emulator(RobotModel(), a.port, a.physics, a.host)
-    print(f"zang emulator on udp://{a.host}:{a.port} ({'physics' if a.physics else 'kinematic'})")
-    emu.serve()
+    emu = Emulator(RobotModel(), 0 if a.pty else a.port, a.physics, a.host, demo=a.demo)
+    kind = f"{'physics' if a.physics else 'kinematic'}{', demo build' if a.demo else ''}"
+    if a.pty:
+        master, slave = os.openpty()
+        emu.noise = True
+        print(f"zang emulator on serial:{os.ttyname(slave)} ({kind}): connect the studio to that", flush=True)
+        emu.serve_serial(master)
+    else:
+        print(f"zang emulator on udp://{a.host}:{a.port} ({kind})")
+        emu.serve()
 
 
 if __name__ == "__main__":

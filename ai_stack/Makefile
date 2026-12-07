@@ -18,7 +18,7 @@ export ZANG_STOP_PATTERNS := zang_ai.studio|zang_ai.link.emulator|tensorboard --
 
 .DEFAULT_GOAL := help
 .PHONY: help setup models studio app emulator emulator-physics up _bg restart status logs stop test vectors faces \
-        goldens servo-id sim2real screenshot clean
+        goldens servo-id sim2real screenshot clean emulator-demo demo-voices demo-goldens demo-up
 
 help:  ## list targets
 	@grep -E '^[a-z0-9%-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-18s %s\n", $$1, $$2}'
@@ -47,6 +47,25 @@ emulator:  ## software robot speaking ZLink on udp 4210 + tcp 4211
 
 emulator-physics:  ## same, servos simulated by the MuJoCo twin
 	$(PY) -m zang_ai.link.emulator --port $(ROBOT_PORT) --physics
+
+emulator-demo:  ## software robot that behaves like the DEMO firmware build (ZLink v1.3 DEMO, cockpit display)
+	$(PY) -m zang_ai.link.emulator --port $(ROBOT_PORT) --demo
+
+# ---- demo build (config/demo.json; firmware: cd ../firmware && make demo) -----------------------------------------
+demo-voices:  ## render the demo voice lines (Piper + cockpit FX) -> out/sdcard/zang/demo/ (copy out/sdcard/ to the SD)
+	$(PY) tools/gen_demo_voices.py
+
+demo-goldens:  ## after editing config/demo.json: firmware tables, bob-table check, engine goldens for the firmware
+	python3 ../firmware/tools/gen_demo.py
+	$(PY) tools/demo_bob_table.py --check
+	$(PY) tools/gen_demo_goldens.py
+
+demo-up:  ## studio + DEMO emulator in the background -> http://localhost:8790/#tab=demo (connect to 127.0.0.1)
+	@mkdir -p $(RUN)
+	@$(MAKE) -s --no-print-directory _bg NAME=emulator CMD="$(PY) -m zang_ai.link.emulator --port $(ROBOT_PORT) --demo"
+	@$(MAKE) -s --no-print-directory _bg NAME=studio CMD="$(PY) -m zang_ai.studio --port $(PORT)"
+	@for i in $$(seq 1 90); do grep -q "ready" $(RUN)/studio.log 2>/dev/null && break; sleep 0.5; done
+	@grep -h "ready" $(RUN)/studio.log || { echo "studio did not start, see $(RUN)/studio.log"; exit 1; }
 
 # ---- run in the background ------------------------------------------------------------------------------------------
 up:  ## studio + emulator in the background (logs in out/run/), ready at http://localhost:8790

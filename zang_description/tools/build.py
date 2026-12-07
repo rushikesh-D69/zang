@@ -97,7 +97,15 @@ PASSIVE_DAMPING = 0.005   # linkage pins (bolt friction)
 HOME = {f"{s}_{j}": -0.5 for s in ("left", "right") for j in ("hip_pitch", "knee_pitch")}
 
 DEFAULT_RGB = (0.85, 0.85, 0.85)
-VISUAL_FACES_PER_MESH = 12000
+VISUAL_FACES_SMALL_PART = 150    # parts under SMALL_PART_DIAG across (screws, nuts, standoffs): coarse is invisible
+VISUAL_FACES_PART = 6000         # any larger part keeps its CAD tessellation up to this many faces
+SMALL_PART_DIAG = 0.020          # m
+
+
+def visual_face_budget(v):
+    """Face budget for one part's visual mesh, from its size (v in metres)."""
+    diag = float(np.linalg.norm(np.ptp(v, axis=0)))
+    return VISUAL_FACES_SMALL_PART if diag < SMALL_PART_DIAG else VISUAL_FACES_PART
 MIN_COLLISION_VOLUME = 300.0  # mm^3; smaller parts get no collision hull
 
 # CAD frame: -Y forward, +X left, +Z up, mm  ->  robot frame (REP-103): +X forward, +Y left, +Z up, m
@@ -223,14 +231,22 @@ def main():
             by_color[col].append(i)
         visuals = []
         for k, (col, ids) in enumerate(sorted(by_color.items(), key=lambda kv: -len(kv[1]))):
-            V = np.vstack([to_robot(P[i]["V"]) - o for i in ids])
-            offs = np.cumsum([0] + [len(P[i]["V"]) for i in ids])
-            F = np.vstack([P[i]["F"] + offs[n] for n, i in enumerate(ids)])
-            mesh = trimesh.Trimesh(V, F)
+            # Simplify PER PART, sized by the part, then merge. (Simplifying the merged link mesh spent the face budget
+            # on over-tessellated fasteners -- a press-fit nut had ~6k faces -- and collapsed the flat chest plate's
+            # 40 mm window into a polygon and thin parts into zero-thickness sheets that z-fight.)
+            Vs, Fs, off = [], [], 0
+            for i in ids:
+                pv, pf = to_robot(P[i]["V"]) - o, np.asarray(P[i]["F"])
+                budget = visual_face_budget(pv)
+                if len(pf) > budget:
+                    part = trimesh.Trimesh(pv, pf)
+                    part.merge_vertices()
+                    pv, pf = fast_simplification.simplify(part.vertices, part.faces, 1 - budget / len(part.faces))
+                Vs.append(pv)
+                Fs.append(np.asarray(pf) + off)
+                off += len(pv)
+            mesh = trimesh.Trimesh(np.vstack(Vs), np.vstack(Fs))
             mesh.merge_vertices()
-            if len(mesh.faces) > VISUAL_FACES_PER_MESH:
-                v2, f2 = fast_simplification.simplify(mesh.vertices, mesh.faces, 1 - VISUAL_FACES_PER_MESH / len(mesh.faces))
-                mesh = trimesh.Trimesh(v2, f2)
             fn = f"visual/{ln}_{k}.stl"
             mesh.export(os.path.join(mdir, fn))
             visuals.append((fn, col))

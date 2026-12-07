@@ -42,3 +42,24 @@ CONFIG_CAMERA_OV2640_AUTO_DETECT_DVP_INTERFACE_SENSOR=y
 CONFIG_CAMERA_OV2640_DVP_JPEG_320X240_50FPS=y
 CONFIG_CAMERA_OV2640_DVP_JPEG_640X480_25FPS=y
 CONFIG_CAMERA_OV2640_DVP_DEFAULT_FMT_JPEG_320X240_50FPS=y
+
+# OV3660 (the module on the Quad Front board: SCCB 0x3C, chip ID 0x3660): sensor-side JPEG, same two sizes
+CONFIG_CAMERA_OV3660=y
+CONFIG_CAMERA_OV3660_AUTO_DETECT_DVP_INTERFACE_SENSOR=y
+CONFIG_CAMERA_OV3660_DVP_JPEG_320X240_25FPS=y
+CONFIG_CAMERA_OV3660_DVP_JPEG_640X480_25FPS=y
+CONFIG_CAMERA_OV3660_DVP_DEFAULT_FMT_JPEG_320X240_25FPS=y
+
+# ---- RTOS: the control-rate gptimer ISR (components/motion) must run while flash is busy (NVS writes), and a stuck
+# motion or link task (both subscribed to the task watchdog) must reset the robot instead of only logging.
+CONFIG_GPTIMER_ISR_IRAM_SAFE=y
+CONFIG_ESP_TASK_WDT_PANIC=y
+
+# ---- Camera: YUV422 formats for the optional hardware JPEG encoder mode (CONFIG_ZANG_CAMERA_YUV_MODE)
+CONFIG_CAMERA_OV2640_DVP_YUV422_320X240_25FPS=y
+CONFIG_CAMERA_OV2640_DVP_YUV422_640X480_6FPS=y
+
+# ---- SD card: long file names (the demo voice lines are torso_online.wav, stabilizers.wav, ...; Studio exports .zact names
+# up to 24 characters). With the IDF default (LFN_NONE) only 8.3 names can be opened and those files would be "not found".
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255

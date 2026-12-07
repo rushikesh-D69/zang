@@ -15,12 +15,14 @@
 
 #define N (240 * 240)
 static int fails;
-#define CHECK(c)                                                              \
-    do {                                                                      \
-        if (!(c)) {                                                           \
-            printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);             \
-            fails++;                                                          \
-        }                                                                     \
+#define CHECK(c)                                                                                                       \
+    do                                                                                                                 \
+    {                                                                                                                  \
+        if (!(c))                                                                                                      \
+        {                                                                                                              \
+            printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c);                                                      \
+            fails++;                                                                                                   \
+        }                                                                                                              \
     } while (0)
 
 static int load_ppm(const char *name, uint8_t *rgb)
@@ -30,7 +32,8 @@ static int load_ppm(const char *name, uint8_t *rgb)
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
     int w, h, mx;
-    if (fscanf(f, "P6 %d %d %d", &w, &h, &mx) != 3 || w != 240 || h != 240 || mx != 255 || fgetc(f) == EOF) {
+    if (fscanf(f, "P6 %d %d %d", &w, &h, &mx) != 3 || w != 240 || h != 240 || mx != 255 || fgetc(f) == EOF)
+    {
         fclose(f);
         return -2;
     }
@@ -55,22 +58,28 @@ static uint8_t *A, *B, *C;
 static void test_goldens(void)
 {
     CHECK(GOLDEN_N_PARAMS == FACE_N_PARAMS);
-    for (int i = 0; i < FACE_N_PARAMS; i++) CHECK(strcmp(golden_param_order[i], face_params_info[i].name) == 0);
+    if (GOLDEN_N_PARAMS != FACE_N_PARAMS) return; /* stale goldens: do not index past the arrays */
+    for (int i = 0; i < FACE_N_PARAMS; i++)
+        CHECK(strcmp(golden_param_order[i], face_params_info[i].name) == 0);
     int ok = 0;
-    for (int k = 0; k < GOLDEN_N_CASES; k++) {
+    for (int k = 0; k < GOLDEN_N_CASES; k++)
+    {
         const golden_case_t *c = &golden_cases[k];
         face_frame_t f = frame_of(c);
         face_sdf_render_rgb888(&f, (face_rect_t){0, 0, 240, 240}, A, 240);
-        if (load_ppm(c->file, B) != 0) {
+        if (load_ppm(c->file, B) != 0)
+        {
             printf("  FAIL cannot read %s/%s\n", GOLDEN_DIR, c->file);
             fails++;
             continue;
         }
         double sum = 0;
         int close = 0, maxd = 0;
-        for (int i = 0; i < N; i++) {
+        for (int i = 0; i < N; i++)
+        {
             int worst = 0;
-            for (int ch = 0; ch < 3; ch++) {
+            for (int ch = 0; ch < 3; ch++)
+            {
                 int d = abs((int)A[3 * i + ch] - (int)B[3 * i + ch]);
                 sum += d;
                 if (d > worst) worst = d;
@@ -81,8 +90,10 @@ static void test_goldens(void)
         double mean = sum / (N * 3.0), pct = 100.0 * close / N;
         int pass = mean <= 2.0 && pct >= 99.0;
         printf("  %-20s mean|d| %.4f  within24 %.3f%%  max %3d  %s\n", c->name, mean, pct, maxd, pass ? "ok" : "FAIL");
-        if (pass) ok++;
-        else fails++;
+        if (pass)
+            ok++;
+        else
+            fails++;
     }
     printf("faces %d/%d\n", ok, GOLDEN_N_CASES);
 }
@@ -91,9 +102,11 @@ static void test_fastpath(const face_frame_t *f, const char *what)
 {
     face_sdf_render_rgb888(f, (face_rect_t){0, 0, 240, 240}, A, 240);
     face_sdf_render_rgb888_ref(f, (face_rect_t){0, 0, 240, 240}, B, 240);
-    if (memcmp(A, B, N * 3) != 0) {
+    if (memcmp(A, B, N * 3) != 0)
+    {
         int bad = 0, fx = -1, fy = -1;
-        for (int i = 0; i < N; i++) {
+        for (int i = 0; i < N; i++)
+        {
             if (memcmp(&A[3 * i], &B[3 * i], 3) && !bad++) fx = i % 240, fy = i / 240;
         }
         printf("  FAIL bbox fast path differs from reference for %s: %d px, first (%d,%d)\n", what, bad, fx, fy);
@@ -101,11 +114,14 @@ static void test_fastpath(const face_frame_t *f, const char *what)
     }
     face_rect_t bb = face_sdf_bbox(f);
     int outside_ok = 1;
-    for (int y = 0; y < 240 && outside_ok; y++) {
-        for (int x = 0; x < 240; x++) {
+    for (int y = 0; y < 240 && outside_ok; y++)
+    {
+        for (int x = 0; x < 240; x++)
+        {
             int inside = x >= bb.x0 && x < bb.x1 && y >= bb.y0 && y < bb.y1;
             if (!inside && (B[3 * (y * 240 + x)] != FACE_BG_R || B[3 * (y * 240 + x) + 1] != FACE_BG_G ||
-                            B[3 * (y * 240 + x) + 2] != FACE_BG_B)) {
+                            B[3 * (y * 240 + x) + 2] != FACE_BG_B))
+            {
                 outside_ok = 0;
                 break;
             }
@@ -115,15 +131,20 @@ static void test_fastpath(const face_frame_t *f, const char *what)
     CHECK(outside_ok);
 }
 
-static float frand(float lo, float hi) { return lo + (hi - lo) * (float)rand() / (float)RAND_MAX; }
+static float frand(float lo, float hi)
+{
+    return lo + (hi - lo) * (float)rand() / (float)RAND_MAX;
+}
 
 static void test_fuzz(void)
 {
     srand(12345);
-    for (int it = 0; it < 150; it++) {
+    for (int it = 0; it < 150; it++)
+    {
         face_frame_t f;
         memset(&f, 0, sizeof(f));
-        for (int i = 0; i < FACE_N_PARAMS; i++) f.p[i] = frand(face_params_info[i].min, face_params_info[i].max);
+        for (int i = 0; i < FACE_N_PARAMS; i++)
+            f.p[i] = frand(face_params_info[i].min, face_params_info[i].max);
         f.p[FP_SYMBOL] = (float)(rand() % 6);
         if (rand() % 3 == 0) f.p[FP_LID_TOP] = 0;
         if (rand() % 3 == 0) f.p[FP_LID_BOT] = 0;
@@ -148,8 +169,10 @@ static void test_partial_and_565(void)
     face_rect_t r = {50, 70, 190, 160};
     face_sdf_render_rgb888(&f, r, B, 240);
     int same = 1, untouched = 1;
-    for (int y = 0; y < 240; y++) {
-        for (int x = 0; x < 240; x++) {
+    for (int y = 0; y < 240; y++)
+    {
+        for (int x = 0; x < 240; x++)
+        {
             int in = x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
             const uint8_t *a = &A[3 * (y * 240 + x)], *b = &B[3 * (y * 240 + x)];
             if (in && memcmp(a, b, 3)) same = 0;
@@ -164,7 +187,8 @@ static void test_partial_and_565(void)
     uint16_t *px = malloc(N * 2);
     face_sdf_render_rgb565be(&f, (face_rect_t){0, 0, 240, 240}, px, 240);
     int ok565 = 1;
-    for (int i = 0; i < N; i++) {
+    for (int i = 0; i < N; i++)
+    {
         uint16_t v = (uint16_t)(((A[3 * i] & 0xF8) << 8) | ((A[3 * i + 1] & 0xFC) << 3) | (A[3 * i + 2] >> 3));
         if (px[i] != (uint16_t)((v << 8) | (v >> 8))) ok565 = 0;
     }
@@ -212,7 +236,8 @@ int main(void)
 {
     A = malloc(N * 3), B = malloc(N * 3), C = malloc(N * 3);
     test_goldens();
-    for (int k = 0; k < GOLDEN_N_CASES; k++) {
+    for (int k = 0; k < GOLDEN_N_CASES; k++)
+    {
         face_frame_t f = frame_of(&golden_cases[k]);
         test_fastpath(&f, golden_cases[k].name);
     }

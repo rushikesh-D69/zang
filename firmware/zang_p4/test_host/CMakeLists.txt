@@ -75,3 +75,40 @@ target_include_directories(media_tests PRIVATE ${C}/display/include ${C}/display
 target_compile_options(media_tests PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined -g)
 target_link_options(media_tests PRIVATE -fsanitize=address,undefined)
 add_test(NAME media COMMAND media_tests)
+
+add_executable(plan_tests ppa_plan_test.c ${C}/display/ppa_plan.c ${C}/display/canvas.c)
+target_include_directories(plan_tests PRIVATE ${C}/display/include ${C}/display)
+target_compile_options(plan_tests PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined -g)
+target_link_options(plan_tests PRIVATE -fsanitize=address,undefined)
+add_test(NAME ppa_plan COMMAND plan_tests)
+
+# ---- policy MLP helper: plain C product, and the esp-dsp (dspm_mult_f32) call convention against a host stub ----
+foreach(variant ref dspm)
+    add_executable(mlp_${variant}_tests mlp_test.c ${C}/motion/policy_mlp.c)
+    target_include_directories(mlp_${variant}_tests PRIVATE ${C}/motion/include)
+    target_compile_options(mlp_${variant}_tests PRIVATE -Wall -Wextra -Werror -fsanitize=address,undefined -g)
+    target_link_options(mlp_${variant}_tests PRIVATE -fsanitize=address,undefined)
+    target_link_libraries(mlp_${variant}_tests m)
+    add_test(NAME mlp_${variant} COMMAND mlp_${variant}_tests)
+endforeach()
+target_compile_definitions(mlp_dspm_tests PRIVATE ZANG_MLP_USE_DSPM)
+target_include_directories(mlp_dspm_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/stub)
+
+# ---- demo build: engine goldens from ai_stack/zang_ai/demo.py (tools/gen_demo_goldens.py) + cockpit renderer ----
+set(DEMO_JSON ${C}/demo/test/demo_goldens.json)
+set(DEMO_H ${CMAKE_CURRENT_BINARY_DIR}/demo_goldens.h)
+add_custom_command(OUTPUT ${DEMO_H}
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gen_demo_h.py ${DEMO_JSON} ${DEMO_H}
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/gen_demo_h.py ${DEMO_JSON}
+    COMMENT "demo_goldens.json -> demo_goldens.h")
+add_executable(demo_tests demo_test.c ${DEMO_H} ${C}/demo/demo_engine.c ${C}/demo/cockpit.c ${C}/demo/demo_lib.c
+    ${C}/display/canvas.c)
+target_include_directories(demo_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${C}/demo/include ${C}/display/include
+    ${C}/display)
+target_compile_definitions(demo_tests PRIVATE DEMO_PPM_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(demo_tests PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined -g)
+target_link_options(demo_tests PRIVATE -fsanitize=address,undefined)
+target_link_libraries(demo_tests m)
+add_test(NAME demo COMMAND demo_tests)
+add_test(NAME demo_lib_up_to_date
+         COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/gen_demo.py --check)

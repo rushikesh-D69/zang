@@ -1,0 +1,15 @@
+menu "Ayush audio (I2S -> NS4168 speaker amp)"
+    config AYUSH_I2S_BCLK
+        int "I2S BCLK GPIO"
+        default 31
+    config AYUSH_I2S_WS
+        int "I2S WS (LRCK) GPIO"
+        default 33
+    config AYUSH_I2S_DOUT
+        int "I2S DOUT GPIO"
+        default 30
+    config AYUSH_VOLUME
+        int "Volume (%)"
+        range 0 100
+        default 70
+endmenu

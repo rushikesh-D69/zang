@@ -1,0 +1,23 @@
+{
+  "_doc": "CANONICAL system events for Zang: what the chest TFT shows and what Zang SAYS on boot, setup, connection and power events. Shared by the firmware (event -> screen + voice file + face) and the studio (preview). Event ids are list indices (ZLink EVENT/CMD SYS_EVENT ids): never reorder, only append. Voice files are rendered by ai_stack/tools/gen_system_voices.py for every installed voice into sdcard/zang/sys/<voice>/<event>.wav (16 kHz mono PCM16) and copied to the robot's SD card. 'then_face' is the emotion shown after the screen; 'hold_ms' is how long the screen stays (0 = until the next event).",
+  "voices": {"en": "en_US-amy-medium", "en_alt": "en_US-lessac-medium", "hi": "hi_IN-pratham-medium"},
+  "events": [
+    {"name": "boot",            "screen": "boot",        "hold_ms": 0,    "then_face": null,       "say": {"en": "Booting up.",                         "hi": "मैं चालू हो रहा हूँ।"}},
+    {"name": "setup",           "screen": "setup",       "hold_ms": 0,    "then_face": null,       "say": {"en": "Setting up.",                         "hi": "सेटअप हो रहा है।"}},
+    {"name": "wifi_connecting", "screen": "connecting",  "hold_ms": 0,    "then_face": null,       "say": {"en": "Connecting to Wi-Fi.",                "hi": "वाई-फाई से जुड़ रहा हूँ।"}},
+    {"name": "wifi_connected",  "screen": "paired",      "hold_ms": 1200, "then_face": null,       "say": {"en": "Connected.",                          "hi": "जुड़ गया।"}},
+    {"name": "wifi_failed",     "screen": "error",       "hold_ms": 2500, "then_face": "sad",      "say": {"en": "I could not connect to Wi-Fi.",       "hi": "वाई-फाई से नहीं जुड़ पाया।"}},
+    {"name": "hello",           "screen": "face",        "hold_ms": 0,    "then_face": "happy",    "say": {"en": "Hi! I'm Zang.",                       "hi": "नमस्ते! मैं ज़ांग हूँ।"}},
+    {"name": "paired",          "screen": "paired",      "hold_ms": 1500, "then_face": "joy",      "say": {"en": "Paired with Zang Studio.",            "hi": "ज़ांग स्टूडियो से जुड़ गया।"}},
+    {"name": "unpaired",        "screen": "face",        "hold_ms": 0,    "then_face": "confused", "say": {"en": "Lost the connection to the studio.",  "hi": "स्टूडियो से कनेक्शन टूट गया।"}},
+    {"name": "low_battery",     "screen": "low_battery", "hold_ms": 2500, "then_face": "sleepy",   "say": {"en": "My battery is low. Please charge me.", "hi": "मेरी बैटरी कम है। कृपया चार्ज करें।"}},
+    {"name": "charging",        "screen": "charging",    "hold_ms": 2000, "then_face": "calm",     "say": {"en": "Charging. Thank you!",                "hi": "चार्ज हो रहा हूँ। धन्यवाद!"}},
+    {"name": "battery_full",    "screen": "charging",    "hold_ms": 2000, "then_face": "happy",    "say": {"en": "My battery is full.",                 "hi": "मेरी बैटरी पूरी भर गई।"}},
+    {"name": "error",           "screen": "error",       "hold_ms": 3000, "then_face": "sad",      "say": {"en": "Something went wrong.",               "hi": "कुछ गड़बड़ हो गई।"}},
+    {"name": "estop",           "screen": "error",       "hold_ms": 0,    "then_face": "scared",   "say": {"en": "Emergency stop.",                     "hi": "आपातकालीन रोक।"}},
+    {"name": "wake",            "screen": "face",        "hold_ms": 0,    "then_face": "listening","say": {"en": "Yes?",                                "hi": "हाँ?"}},
+    {"name": "shutdown",        "screen": "shutdown",    "hold_ms": 1500, "then_face": null,       "say": {"en": "Goodbye!",                            "hi": "अलविदा!"}}
+  ],
+  "boot_sequence": ["boot", "setup", "wifi_connecting", "wifi_connected", "hello"],
+  "_boot_doc": "Firmware runs boot_sequence on power-up: each event's screen + voice, progress driven by real init steps; 'wifi_failed' replaces 'wifi_connected' on failure; 'paired' plays when a ZLink HELLO arrives from the studio/host."
+}

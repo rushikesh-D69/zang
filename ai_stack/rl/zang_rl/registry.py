@@ -39,12 +39,28 @@ class ZangRunnerCfg(rsl_config.RslRlOnPolicyRunnerCfg):
         self.algorithm.desired_kl = 0.01
 
 
+def _track_cfg(**base):
+    return lambda **kw: EnvCfg(**{"task": "track", **base, **kw})        # explicit kwargs (imu=..., ref_clip=...) win
+
+
+def _track_runner(name, iters=6000):
+    return lambda: ZangRunnerCfg(max_iterations=iters, experiment_name=name)
+
+
 REGISTRY = {
     "ZangStand": (lambda **kw: EnvCfg(task="stand", **kw), ZangRunnerCfg),
     "ZangStandIMU": (lambda **kw: EnvCfg(task="stand", imu=True, **kw),
                      lambda: ZangRunnerCfg(experiment_name="zang_imu")),
     "ZangJoystick": (lambda **kw: EnvCfg(task="joystick", episode_s=20.0, **kw),
                      lambda: ZangRunnerCfg(max_iterations=10000, experiment_name="zang_joystick")),
+    # motion tracking (BeyondMimic stage 1 / Open-Duck-Mini style gait imitation). The *IMU ids are the target
+    # configuration (walking needs tilt); the plain ids train the IMU-free observation of hardware v0.0.1.
+    # ZangTrack: one looping clip, kwarg clip= (march | walk | side | turn, or ref_path=...). ZangWalkRef: velocity command ->
+    # interpolated clip of assets/gait_library.npz.
+    "ZangTrack": (_track_cfg(ref_mode="clip", episode_s=12.0), _track_runner("zang_track")),
+    "ZangTrackIMU": (_track_cfg(ref_mode="clip", imu=True, episode_s=12.0), _track_runner("zang_track_imu")),
+    "ZangWalkRef": (_track_cfg(ref_mode="grid", episode_s=20.0), _track_runner("zang_walkref", 10000)),
+    "ZangWalkRefIMU": (_track_cfg(ref_mode="grid", imu=True, episode_s=20.0), _track_runner("zang_walkref_imu", 10000)),
 }
 
 

@@ -1,0 +1,13 @@
+# ---- Quad Robot Front v0.0.1 (docs/QUAD_FRONT.md): pin defaults come from the board choice (components/board/Kconfig).
+# Loaded by `ZANG_BOARD=quad` (firmware/Makefile BOARD=quad). Camera, display, SD, audio and the C2 link sit on the
+# same GPIOs as the Zang board.
+# Serial servo buses (JP1 header):
+#   - Arms only (IDs 10..15): PWM_3 (GPIO51, JP1 pin 4, UART1)
+#   - Waist, pelvis and legs (IDs 1..9): PWM_7 (GPIO1, JP1 pin 8, UART3)  [verified on the robot with the boot pin hunt]
+CONFIG_ZANG_BOARD_QUAD_FRONT=y
+CONFIG_ZANG_SERVO_UART_PORT=1
+CONFIG_ZANG_SERVO_LEGS_UART_PORT=3
+CONFIG_ZANG_SERVO_BAUD=115200
+CONFIG_ZANG_SERVO_TX_OPEN_DRAIN=y
+CONFIG_ZANG_SERVO_SINGLE_WIRE_ECHO=y
+CONFIG_ZANG_MOTION_ALLOW_UNCALIBRATED=y

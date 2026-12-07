@@ -98,7 +98,7 @@ class CommandCfg:
 
 @dataclasses.dataclass
 class EnvCfg:
-    task: str = "stand"             # "stand" | "joystick"
+    task: str = "stand"             # "stand" | "joystick" | "track" (motion tracking, see core.ref_lookup)
     nworld: int = 32                # ~25 MB per world (own MjModel copy for DR); keep total RAM low
     nthread: int = 0                # 0 = os.cpu_count()
     ctrl_dt: float = 0.02           # 50 Hz policy
@@ -120,10 +120,41 @@ class EnvCfg:
     push: PushCfg = dataclasses.field(default_factory=PushCfg)
     command: CommandCfg = dataclasses.field(default_factory=CommandCfg)
     reward_scales: dict = dataclasses.field(default_factory=dict)
+    # ---- ASAP delta-action hook (zang_rl/delta_action.py): None = off, nothing changes ---------------------------------
+    delta_action_path: str | None = None
+    # ---- motion tracking (task="track"; ZangTrack / ZangWalkRef) ---------------------------------------------------------
+    ref_mode: str = "clip"          # "clip": track ONE looping clip (ZangTrack). "grid": the velocity command picks and
+                                    # interpolates clips of a gait library (ZangWalkRef)
+    ref_clip: str = "march"         # clip mode: assets/clip_<name>.npz (zang_rl/gaits.py format)
+    ref_path: str | None = None     # explicit npz (clip or library); overrides ref_clip / the default library
+    ref_rsi: bool = True            # reset into the reference pose at the sampled phase (reference state initialisation)
+    command_from_ref: bool = True   # grid mode: command ranges = the library's grid extent
 
     def __post_init__(self):
         if not self.reward_scales:
-            self.reward_scales = dict(STAND_REWARDS if self.task == "stand" else JOYSTICK_REWARDS)
+            self.reward_scales = dict(STAND_REWARDS if self.task == "stand" else
+                                      TRACK_REWARDS if self.task == "track" else JOYSTICK_REWARDS)
+        if self.task == "track":
+            hdr = ref_header(self.ref_file())
+            self.gait_period_s = hdr["period"]        # the gait clock IS the clip clock
+            if self.ref_mode == "grid" and self.command_from_ref:
+                self.command = dataclasses.replace(
+                    self.command, vx=hdr["vx"], vy=hdr["vy"], wz=hdr["wz"])
+
+    def ref_file(self) -> str:
+        if self.ref_path:
+            return self.ref_path
+        a = os.path.join(os.path.dirname(HERE), "assets")
+        return os.path.join(a, "gait_library.npz" if self.ref_mode == "grid" else f"clip_{self.ref_clip}.npz")
+
+
+def ref_header(path: str) -> dict:
+    """Period and command extent of a clip / library file (tiny read; the arrays are loaded by core.RefSet)."""
+    import numpy as np
+    z = np.load(path, allow_pickle=False)
+    ext = lambda k: (float(z[k].min()), float(z[k].max()))
+    return dict(period=float(z["period"]), vx=ext("axes_vx"), vy=ext("axes_vy"), wz=ext("axes_wz"),
+                loop=bool(z["loop"]), fps=int(z["fps"]))
 
 
 STAND_REWARDS = {
@@ -157,3 +188,36 @@ JOYSTICK_REWARDS = {
     "joint_limit": -2.0,
     "termination": -50.0,
 }
+
+# Motion tracking (BeyondMimic stage 1, Open-Duck-Mini style imitation): exp(-error / sigma^2) kernels on the reference
+# joints, base height, base velocity, foot contacts and swing height, plus the usual regularisers. Sigmas are in core.py.
+TRACK_REWARDS = {
+    "alive": 0.25,
+    "track_q": 2.0,
+    "track_dq": 0.3,
+    "track_height": 0.5,
+    "track_lin_vel": 1.5,
+    "track_ang_vel": 0.75,
+    "track_contact": 1.0,
+    "track_foot_z": 1.0,
+    "upright": 0.5,
+    "foot_slip": -1.0,
+    "lin_vel_z": -1.0,
+    "ang_vel_xy": -0.05,
+    "action_rate": -0.02,
+    "torque": -0.002,
+    "joint_limit": -2.0,
+    "termination": -50.0,
+}
+
+
+def make_cfg(task: str, **kw) -> "EnvCfg":
+    """EnvCfg for a task name used by the Colab notebook and scripts: stand | walk (reward-shaped joystick) | track (one
+    clip, ref_clip=...) | walkref (velocity command -> interpolated reference gait). Keyword arguments override fields."""
+    base = {"stand": dict(task="stand"),
+            "walk": dict(task="joystick"),
+            "track": dict(task="track", ref_mode="clip", episode_s=12.0),
+            "walkref": dict(task="track", ref_mode="grid", episode_s=20.0)}
+    if task not in base:
+        raise KeyError(f"unknown task {task!r}; one of {list(base)}")
+    return EnvCfg(**{"nworld": 1, **base[task], **kw})
